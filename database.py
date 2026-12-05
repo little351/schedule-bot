@@ -33,6 +33,22 @@ SYNCED_PARSED_COLUMNS = [("parsed", "BYTEA"), ("parsed_version", "TEXT")]
 PG_DSN = os.environ.get("DATABASE_URL")
 # рекорды мини-игр: у каждой игры своя таблица (рекорды прежней игры «Сессия» остаются в game_scores)
 GAME_TABLES = {"session": "game_scores", "tetris": "tetris_scores", "tetris_hard": "tetris_hard_scores"}
+# «Тайный Санта» (santa.py): строка на игру группы за сезон и строка на участника. Удалённые из игры
+# не стираются, а помечаются active = 0 (вернувшись, человек получает свою карточку обратно)
+SANTA_GAMES_SQL = """
+    CREATE TABLE IF NOT EXISTS santa_games (
+        game_key TEXT PRIMARY KEY, season INTEGER, program TEXT, course INTEGER, group_name TEXT,
+        organizer_id ID_TYPE, budget TEXT, exchange_date TEXT, status TEXT, joins_open INTEGER,
+        reminded TEXT, created_at TEXT, drawn_at TEXT
+    )
+"""
+SANTA_MEMBERS_SQL = """
+    CREATE TABLE IF NOT EXISTS santa_members (
+        game_key TEXT NOT NULL, telegram_id ID_TYPE NOT NULL, seq INTEGER, name TEXT, wishes TEXT, stoplist TEXT,
+        target_id ID_TYPE, active INTEGER, joined_at TEXT, updated_at TEXT,
+        PRIMARY KEY (game_key, telegram_id)
+    )
+"""
 logger = logging.getLogger(__name__)
 _pg_local = threading.local()  # соединение, открытое pg_session() в этом потоке
 _pg_schema_ready = False
@@ -143,6 +159,9 @@ def _create_pg_schema(cur):
                 "earned BIGINT NOT NULL DEFAULT 0, spent BIGINT NOT NULL DEFAULT 0, skins TEXT NOT NULL DEFAULT '', "
                 "updated_at TEXT)")
     # таблицы статистики действий (stats_daily, stats_seen) больше не создаются и не трогаются; старые данные в базе остаются
+    # «Тайный Санта»: игры групп и участники (кому дарит - в строке участника), см. santa.py
+    cur.execute(SANTA_GAMES_SQL.replace("ID_TYPE", "BIGINT"))
+    cur.execute(SANTA_MEMBERS_SQL.replace("ID_TYPE", "BIGINT"))
 
 
 if PG_DSN:
@@ -272,6 +291,8 @@ def init_db(path="schedule.db"):
     conn.execute("CREATE TABLE IF NOT EXISTS blocks_wallet (telegram_id INTEGER PRIMARY KEY, "
                  "earned INTEGER NOT NULL DEFAULT 0, spent INTEGER NOT NULL DEFAULT 0, skins TEXT NOT NULL DEFAULT '', "
                  "updated_at TEXT)")
+    conn.execute(SANTA_GAMES_SQL.replace("ID_TYPE", "INTEGER"))
+    conn.execute(SANTA_MEMBERS_SQL.replace("ID_TYPE", "INTEGER"))
     conn.commit()
     return conn
 
@@ -379,6 +400,10 @@ def warm_cache(conn):
         with (pg_session() if PG_DSN else _nothing()):
             load_user_groups(conn)
             _load_sync_state(conn)
+            # «Тайный Санта» текущего сезона (несколько КБ) - тем же заходом: плашка об игре на экране расписания
+            # и сам экран берут данные из памяти
+            import santa
+            santa.load(conn)
     except Exception:
         logger.exception("не удалось загрузить пользователей и состояние в память, повторю при обращении")
 
@@ -393,6 +418,8 @@ def forget_cache(conn):
     state = _memory(conn)
     with state.lock:
         state.groups, state.groups_loaded, state.groups_tried, state.sync = {}, False, 0.0, None
+    import santa
+    santa.forget(conn)
 
 
 def _write_user_group(conn, telegram_id, group):
@@ -622,6 +649,10 @@ BACKUP_TABLES = {
     "tetris_hard_scores": ["telegram_id", "name", "best", "updated_at"],
     "blocks_wallet": ["telegram_id", "earned", "spent", "skins", "updated_at"],
     "sync_state": ["key", "value"],
+    "santa_games": ["game_key", "season", "program", "course", "group_name", "organizer_id", "budget",
+                    "exchange_date", "status", "joins_open", "reminded", "created_at", "drawn_at"],
+    "santa_members": ["game_key", "telegram_id", "seq", "name", "wishes", "stoplist", "target_id", "active",
+                      "joined_at", "updated_at"],
 }
 # по каким колонкам запись из копии считается уже существующей (её не трогаем: в базе она свежее)
 BACKUP_KEYS = {
@@ -632,6 +663,8 @@ BACKUP_KEYS = {
     "tetris_hard_scores": ["telegram_id"],
     "blocks_wallet": ["telegram_id"],
     "sync_state": ["key"],
+    "santa_games": ["game_key"],
+    "santa_members": ["game_key", "telegram_id"],
 }
 
 
@@ -641,6 +674,11 @@ def _flush_quietly(conn):
         flush_users(conn)
     except Exception:
         logger.exception("не удалось сбросить накопленное перед чтением пользователей")
+    try:
+        import santa
+        santa.flush(conn)
+    except Exception:
+        logger.exception("не удалось сбросить правки «Тайного Санты»")
 
 
 def export_backup(conn):

@@ -531,6 +531,43 @@
     100% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: 0; }
   }
 
+  /* --- Тайный Санта --- */
+  .santa-banner { background: rgba(255, 55, 95, 0.16); }
+  .santa-banner .link-btn { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .menu-icon.red { background: rgba(255, 55, 95, 0.18); }
+  .santa-card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .santa-card h2 { font-size: 15px; margin: 0 0 8px; }
+  .santa-card p { font-size: 14px; line-height: 1.5; color: var(--hint); margin: 0 0 10px; }
+  .santa-card label { display: block; font-size: 13px; color: var(--hint); margin: 10px 0 4px; }
+  .santa-card input, .santa-card textarea {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px; font-size: 15px; font-family: inherit;
+  }
+  .santa-card textarea { min-height: 76px; resize: vertical; }
+  .santa-btn {
+    width: 100%; margin-top: 12px; background: var(--accent); color: #fff; border: none; border-radius: 12px;
+    padding: 13px; font-size: 16px; font-weight: 600; font-family: inherit;
+  }
+  .santa-btn:disabled { opacity: 0.5; }
+  .santa-btn.ghost { background: var(--card-pressed); color: var(--text); }
+  .santa-btn.danger { background: none; color: #ff453a; font-weight: 500; }
+  .santa-target { text-align: center; background: linear-gradient(135deg, rgba(255, 55, 95, 0.22), rgba(255, 159, 10, 0.16)); }
+  .santa-target .santa-who { font-size: 24px; font-weight: 800; margin: 4px 0 12px; word-break: break-word; }
+  .santa-target .santa-field { text-align: left; background: rgba(0, 0, 0, 0.25); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+  .santa-field b { display: block; font-size: 12px; color: var(--hint); font-weight: 600; margin-bottom: 2px; }
+  .santa-field div { font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+  .santa-terms { font-size: 14px; color: var(--hint); line-height: 1.5; }
+  .santa-terms b { color: var(--text); font-weight: 600; }
+  .santa-member { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 15px; }
+  .santa-member:first-of-type { border-top: none; }
+  .santa-member span { flex: 1; word-break: break-word; }
+  .santa-member small { color: var(--hint); font-size: 12px; }
+  .santa-member button { background: var(--card-pressed); border: none; color: var(--text); border-radius: 8px; padding: 6px 9px; font-size: 13px; }
+  .santa-error { color: #ff453a; font-size: 13px; margin-top: 8px; min-height: 0; }
+  .santa-ok { color: #30d158; font-size: 13px; margin-top: 8px; }
+  .santa-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
+  .santa-row input[type=checkbox] { width: 20px; height: 20px; flex: none; }
+
   /* --- Заметки и дедлайны --- */
   .note-form {
     background: var(--card);
@@ -739,6 +776,11 @@
     <button class="chevron" id="nextBtn">›</button>
   </div>
 
+  <div class="changes-banner santa-banner" id="santaBanner" hidden>
+    <span id="santaBannerText"></span>
+    <button class="link-btn" id="santaBannerOpen">Открыть</button>
+    <button class="changes-close" id="santaBannerClose" aria-label="Закрыть">✕</button>
+  </div>
   <div class="changes-banner" id="changesBanner" hidden>
     <span id="changesText"></span>
     <button class="changes-close" id="changesClose" aria-label="Закрыть">✕</button>
@@ -811,6 +853,9 @@
     </button>
     <button class="menu-card" data-screen="paneGame">
       <span class="menu-icon blue">🧱</span><span class="menu-title">Игра «Блоки»</span><span class="menu-arrow">›</span>
+    </button>
+    <button class="menu-card" data-screen="paneSanta" id="santaMenu" hidden>
+      <span class="menu-icon red">🎅</span><span class="menu-title">Тайный Санта</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneMap">
       <span class="menu-icon green">🗺️</span><span class="menu-title">Карта вуза</span><span class="menu-arrow">›</span>
@@ -892,6 +937,11 @@
       <button class="rand-btn" id="mapBtn">Получить схему вуза</button>
       <div class="map-error" id="mapError"></div>
     </div>
+  </div>
+
+  <div id="paneSanta" class="other-screen" style="display:none;">
+    <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Тайный Санта</h1></div>
+    <div id="santaRoot"><div class="notes-empty">Загрузка...</div></div>
   </div>
 
   <div id="paneGame" class="other-screen" style="display:none;">
@@ -1112,7 +1162,7 @@ async function saveGroup() {
       telegram_id: telegramId, group: chosen.group, program: chosen.program, course: Number(chosen.course),
     }),
   });
-  if (res.ok) loadDay();
+  if (res.ok) { loadDay(); refreshSanta(); }
 }
 
 // смена курса или направления только перестраивает списки; сохраняется выбор группы
@@ -1408,6 +1458,7 @@ for (const card of document.querySelectorAll(".menu-card[data-screen]")) {
     if (card.dataset.screen === "paneNotes" && !notesLoaded) loadNotes();
     if (card.dataset.screen === "paneTeachers" && !teachersLoaded) loadTeachers();
     if (card.dataset.screen === "paneGame") openGame();
+    if (card.dataset.screen === "paneSanta") loadSanta();
   });
 }
 function openGroupScreen() {
@@ -1926,6 +1977,245 @@ randEl.range.value = rand.yes;
 randEl.titleInput.value = rand.title;
 renderRand();
 
+// --- Тайный Санта: игра группы, карточки, жеребьёвка. Данные сервер держит в памяти, база не дёргается ---
+const santaRoot = document.getElementById("santaRoot");
+const SANTA_SEEN = "santaBanner:";  // какие плашки о Санте человек закрыл (только этот телефон)
+let santa = null;  // последний ответ /api/santa
+let santaBusy = false;
+
+// пункт в «Другом» виден с 15 ноября по 31 января, а также всем, у кого есть игра
+function santaSeason() {
+  const d = new Date(), m = d.getMonth() + 1;
+  return m === 12 || m === 1 || (m === 11 && d.getDate() >= 15);
+}
+
+async function santaApi(path, body) {
+  const res = await fetch("/api/santa" + path + (body ? "" : `?telegram_id=${telegramId || 0}`), {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", ...authHeaders },
+    body: body ? JSON.stringify({ telegram_id: telegramId || 0, ...body }) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const d = data && data.detail;
+    if (d && d.text) throw new Error(d.text);
+    if (res.status === 503) throw new Error("Сервер не может загрузить игру, попробуй через минуту.");
+    if (res.status === 403) throw new Error("Открой приложение из Telegram через бота.");
+    throw new Error("Не получилось, попробуй ещё раз.");
+  }
+  return data;
+}
+
+function santaDate(iso) {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-");
+  return `${d}.${m}`;
+}
+
+function santaTerms(g) {
+  const parts = [`Группа <b>${esc(g.group)}</b>`];
+  if (g.budget) parts.push(`бюджет <b>${esc(g.budget)}</b>`);
+  if (g.exchange_date) parts.push(`обмен <b>${santaDate(g.exchange_date)}</b>`);
+  return `<div class="santa-terms">${parts.join(", ")}</div>`;
+}
+
+function myTelegramName() {
+  const u = tg.initDataUnsafe?.user || {};
+  return [u.first_name, u.last_name].filter(Boolean).join(" ");
+}
+
+function renderSanta() {
+  const data = santa;
+  const g = data && data.game;
+  let html = "";
+  if (!g) {
+    if (!data || !data.can_create) {
+      html = `<div class="santa-card"><p>Тайный Санта играется внутри группы. Сначала выбери свою группу.</p>
+        <button class="santa-btn" data-open-group>Моя группа</button></div>`;
+    } else {
+      const day = new Date(); day.setDate(day.getDate() + 14);
+      html = `<div class="santa-card">
+        <h2>🎅 Тайный Санта для группы ${esc(data.group)}</h2>
+        <p>Каждый тайно дарит подарок одногруппнику. Бот случайно распределит, кто кому дарит, и пришлёт каждому имя.
+        Кто дарит тебе, не узнает никто. Создатель игры становится организатором: он может убрать неиграющих и запускает жеребьёвку.</p>
+        <label>Как тебя зовут в группе</label><input id="santaName" maxlength="40" value="${esc(myTelegramName())}">
+        <label>Бюджет подарка</label><input id="santaBudget" maxlength="40" placeholder="например, до 500 ₽">
+        <label>Дата обмена подарками</label><input id="santaDate" type="date" value="${fmtISO(day)}">
+        <button class="santa-btn" data-santa="create">Создать игру</button>
+        <div class="santa-error" id="santaError"></div></div>`;
+    }
+  } else if (!g.member) {
+    html = `<div class="santa-card"><h2>🎅 В группе идёт Тайный Санта</h2>${santaTerms(g)}
+      <p style="margin-top:8px">Участников: ${g.count}.${g.status === "drawn" ? " Жеребьёвка уже прошла." : ""}</p>` +
+      (g.can_join ? `<label>Как тебя зовут в группе</label>
+        <input id="santaName" maxlength="40" value="${esc((g.my && g.my.name) || myTelegramName())}">
+        <button class="santa-btn" data-santa="join">Я играю</button>`
+        : `<p>Организатор закрыл набор.</p>`) + `<div class="santa-error" id="santaError"></div></div>`;
+  } else {
+    if (g.target) {
+      const t = g.target;
+      html += `<div class="santa-card santa-target"><div class="santa-terms">Ты даришь</div>
+        <div class="santa-who">${esc(t.name)}</div>
+        <div class="santa-field"><b>Пожелания</b><div>${esc(t.wishes) || "пока не написал(а)"}</div></div>
+        <div class="santa-field"><b>Не дарить</b><div>${esc(t.stoplist) || "ничего не указано"}</div></div>
+        ${t.updated_at ? `<div class="santa-terms" style="margin-top:8px;font-size:12px">карточка обновлена ${santaDate(t.updated_at.slice(0, 10))}</div>` : ""}
+        </div>`;
+    }
+    html += `<div class="santa-card">${santaTerms(g)}`;
+    if (g.status === "open") {
+      html += `<p style="margin-top:8px">Ждём жеребьёвку. Участников: ${g.count}.</p>`;
+      if (g.organizer) {
+        html += `<button class="santa-btn" data-santa="draw" ${g.count < g.min_players ? "disabled" : ""}>Провести жеребьёвку</button>
+          ${g.count < g.min_players ? `<p style="margin-top:8px">Нужно хотя бы ${g.min_players} участника.</p>` : ""}`;
+      }
+    }
+    if (data.invite) html += `<button class="santa-btn ghost" data-santa="invite">Позвать группу</button>`;
+    html += `<div class="santa-error" id="santaError"></div></div>`;
+
+    const my = g.my || {};
+    html += `<div class="santa-card"><h2>Моя карточка</h2><p>Её видит только твой Тайный Санта.</p>
+      <label>Имя</label><input id="santaName" maxlength="40" value="${esc(my.name || "")}">
+      <label>Пожелания</label><textarea id="santaWishes" maxlength="500" placeholder="что тебя порадует">${esc(my.wishes || "")}</textarea>
+      <label>Не дарить</label><textarea id="santaStop" maxlength="300" placeholder="аллергии, что уже есть, что не нравится">${esc(my.stoplist || "")}</textarea>
+      <button class="santa-btn" data-santa="card">Сохранить</button><div id="santaCardMsg"></div></div>`;
+
+    html += `<div class="santa-card"><h2>Участники (${g.count})</h2>` + g.members.map(m =>
+      `<div class="santa-member"><span>${esc(m.name)}${m.me ? " <small>(ты)</small>" : ""}${m.organizer ? " 👑" : ""}
+        ${m.filled ? "" : " <small>карточка пустая</small>"}</span>` +
+      (g.organizer && !m.me ? `<button data-santa="org" data-id="${m.id}" aria-label="Сделать организатором">👑</button>
+        <button data-santa="remove" data-id="${m.id}" aria-label="Убрать из игры">✕</button>` : "") + `</div>`).join("") + `</div>`;
+
+    if (g.organizer) {
+      html += `<div class="santa-card"><h2>Настройки игры</h2>
+        <label>Бюджет подарка</label><input id="santaBudget" maxlength="40" value="${esc(g.budget)}">
+        <label>Дата обмена подарками</label><input id="santaDate" type="date" value="${esc(g.exchange_date || "")}">
+        ${g.status === "drawn" ? `<label class="santa-row"><input type="checkbox" id="santaJoins" ${g.joins_open ? "checked" : ""}>
+          Принимать опоздавших (вступят в круг без перетасовки)</label>` : ""}
+        <button class="santa-btn ghost" data-santa="settings">Сохранить настройки</button></div>`;
+    }
+    html += `<button class="santa-btn danger" data-santa="leave">Выйти из игры</button>`;
+  }
+  santaRoot.innerHTML = html;
+}
+
+async function santaDo(action, body, confirmText) {
+  if (santaBusy) return;
+  if (confirmText && !confirm(confirmText)) return;
+  santaBusy = true;
+  const err = document.getElementById("santaError");
+  if (err) err.textContent = "";
+  try {
+    santa = await santaApi("/" + action, body || {});
+    renderSanta();
+    showSantaBanner();
+    return true;
+  } catch (e) {
+    const box = document.getElementById("santaError") || document.getElementById("santaCardMsg");
+    if (box) { box.className = "santa-error"; box.textContent = e.message; } else alert(e.message);
+    return false;
+  } finally {
+    santaBusy = false;
+  }
+}
+
+santaRoot.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-santa], [data-open-group]");
+  if (!btn) return;
+  if (btn.dataset.openGroup !== undefined) return openGroupScreen();
+  const val = id => (document.getElementById(id) || {}).value || "";
+  const g = santa && santa.game;
+  const member = g && g.members ? g.members.find(m => String(m.id) === btn.dataset.id) : null;
+  switch (btn.dataset.santa) {
+    case "create":
+      return santaDo("create", { name: val("santaName"), budget: val("santaBudget"), exchange_date: val("santaDate") });
+    case "join":
+      return santaDo("join", { name: val("santaName") });
+    case "draw":
+      return santaDo("draw", {}, "Провести жеребьёвку? Каждому участнику бот пришлёт имя подопечного.");
+    case "leave":
+      return santaDo("leave", {}, "Выйти из Тайного Санты?");
+    case "remove":
+      return santaDo("remove", { member: Number(btn.dataset.id) }, `Убрать ${member ? member.name : "участника"} из игры?`);
+    case "org":
+      return santaDo("organizer", { member: Number(btn.dataset.id) }, `Передать роль организатора: ${member ? member.name : ""}?`);
+    case "settings": {
+      const joins = document.getElementById("santaJoins");
+      return santaDo("settings", { budget: val("santaBudget"), exchange_date: val("santaDate"),
+                                   joins_open: joins ? joins.checked : null });
+    }
+    case "card": {
+      const ok = await santaDo("card", { name: val("santaName"), wishes: val("santaWishes"), stoplist: val("santaStop") });
+      const msg = document.getElementById("santaCardMsg");
+      if (ok && msg) { msg.className = "santa-ok"; msg.textContent = "Сохранено"; }
+      return;
+    }
+    case "invite": {
+      const text = `🎅 Играем в Тайного Санту группой ${g.group}! Вступай в боте:`;
+      const url = `https://t.me/share/url?url=${encodeURIComponent(santa.invite)}&text=${encodeURIComponent(text)}`;
+      try { tg.openTelegramLink(url); } catch (err) { window.open(url, "_blank"); }
+      return;
+    }
+  }
+});
+
+async function loadSanta() {
+  if (!tg.initData && !telegramId) {
+    santaRoot.innerHTML = '<div class="notes-empty">Тайный Санта работает, только если открыть приложение из Telegram.</div>';
+    return;
+  }
+  if (!santa) santaRoot.innerHTML = '<div class="notes-empty">Загрузка...</div>';
+  try {
+    santa = await santaApi("");
+    renderSanta();
+    showSantaBanner();
+  } catch (e) {
+    santaRoot.innerHTML = `<div class="notes-empty">${esc(e.message)}</div>`;
+  }
+}
+
+// плашка на экране расписания: в группе создали игру (пока не вступил) или прошла жеребьёвка
+function santaBannerInfo() {
+  const g = santa && santa.game;
+  if (!g) return null;
+  if (!g.member && g.can_join) return { key: SANTA_SEEN + "new:" + g.key,
+    text: `🎅 В группе ${g.group} начался Тайный Санта` };
+  if (g.member && g.target) return { key: SANTA_SEEN + "drawn:" + g.key, text: "🎅 Жеребьёвка прошла: посмотри, кому даришь" };
+  return null;
+}
+function showSantaBanner() {
+  const banner = document.getElementById("santaBanner");
+  const info = santaBannerInfo();
+  let seen = false;
+  try { seen = info && localStorage.getItem(info.key) === "1"; } catch (e) {}
+  banner.hidden = !info || seen;
+  if (info) document.getElementById("santaBannerText").textContent = info.text;
+  document.getElementById("santaMenu").hidden = !(santaSeason() || (santa && santa.game));
+}
+function hideSantaBanner() {
+  const info = santaBannerInfo();
+  if (info) { try { localStorage.setItem(info.key, "1"); } catch (e) {} }
+  document.getElementById("santaBanner").hidden = true;
+}
+document.getElementById("santaBannerClose").addEventListener("click", hideSantaBanner);
+document.getElementById("santaBannerOpen").addEventListener("click", () => {
+  hideSantaBanner();
+  openSantaScreen();
+});
+function openSantaScreen() {
+  showTab(tabs[2]);
+  showOther("paneSanta");
+  loadSanta();
+}
+async function refreshSanta() {
+  if (!tg.initData) return;
+  try {
+    santa = await santaApi("");
+    showSantaBanner();
+  } catch (e) {}
+}
+document.getElementById("santaMenu").hidden = !santaSeason();
+
 // --- Копирование номера для перевода по СБП ---
 const PHONE_NUMBER = "89995567597";
 async function copyPhone() {
@@ -1976,6 +2266,9 @@ if (tg.initData) {
 renderDateStrip();
 loadGroups();
 loadDay();
+// ссылка-приглашение и сообщения бота открывают мини-апп сразу на «Тайном Санте» (?screen=santa)
+if (new URLSearchParams(location.search).get("screen") === "santa") openSantaScreen();
+else refreshSanta();
 </script>
 
 </body>
