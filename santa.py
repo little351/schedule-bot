@@ -31,7 +31,7 @@ RETRY_SECONDS = 60  # база была недоступна при загруз
 GAME_COLUMNS = ["game_key", "season", "program", "course", "group_name", "organizer_id", "budget", "exchange_date",
                 "status", "joins_open", "reminded", "created_at", "drawn_at"]
 MEMBER_COLUMNS = ["game_key", "telegram_id", "seq", "name", "wishes", "stoplist", "target_id", "active",
-                  "joined_at", "updated_at"]
+                  "joined_at", "updated_at", "username"]
 LIVE_STATUSES = ("open", "drawn")
 
 _random = secrets.SystemRandom()
@@ -175,7 +175,7 @@ def _write(conn, games, members):
     if not games and not members:
         return
     game_rows = [[g[c] for c in GAME_COLUMNS] for g in games]
-    member_rows = [[m[c] for c in MEMBER_COLUMNS] for m in members]
+    member_rows = [[m.get(c) for c in MEMBER_COLUMNS] for m in members]
     if PG_DSN:
         with pg_session(), pg_cursor() as cur:
             for row in game_rows:
@@ -305,8 +305,34 @@ def _terms(game):
 
 
 def _card(member):
-    return {"name": member["name"] or "", "wishes": member["wishes"] or "", "stoplist": member["stoplist"] or "",
-            "updated_at": member["updated_at"]}
+    return {"name": member["name"] or "", "username": member.get("username") or None,
+            "wishes": member["wishes"] or "", "stoplist": member["stoplist"] or "", "updated_at": member["updated_at"]}
+
+
+def _who(member):
+    """«Аня Смирнова (@anya)» для сообщений бота: по @username подопечного легко найти в Telegram."""
+    username = member.get("username")
+    return f"{member['name']} (@{username})" if username else member["name"]
+
+
+def _clean_username(username):
+    username = str(username or "").strip().lstrip("@")
+    return username[:32] if username and all(c.isalnum() or c == "_" for c in username) else None
+
+
+def remember_username(conn, telegram_id, username):
+    """@username из подписанных данных Telegram - в строки участника; изменился - уйдёт в базу с пачкой.
+    Без обращения к базе: только память."""
+    username = _clean_username(username)
+    state = _state(conn)
+    if not state.loaded:
+        return
+    with state.lock:
+        for key, members in state.members.items():
+            member = members.get(telegram_id)
+            if member and member.get("username") != username:
+                members[telegram_id] = dict(member, username=username)
+                state.dirty_members.add((key, telegram_id))
 
 
 def view(conn, telegram_id, group):
@@ -332,7 +358,8 @@ def view(conn, telegram_id, group):
             "members": None, "target": None,
         }
         if me:
-            out["members"] = [{"id": m["seq"], "name": m["name"] or "Без имени", "me": tid == telegram_id,
+            out["members"] = [{"id": m["seq"], "name": m["name"] or "Без имени", "username": m.get("username") or None,
+                               "me": tid == telegram_id,
                                "organizer": tid == game["organizer_id"],
                                "filled": bool((m["wishes"] or "").strip() or (m["stoplist"] or "").strip())}
                               for tid, m in sorted(active.items(), key=lambda kv: kv[1]["seq"] or 0)]
@@ -362,7 +389,7 @@ def _dirty(state, key, *tids):
     state.dirty_members.update((key, tid) for tid in tids)
 
 
-def create(conn, telegram_id, group, name, budget, exchange_date):
+def create(conn, telegram_id, group, name, budget, exchange_date, username=None):
     if not group:
         raise SantaError("no_group", "Сначала выбери свою группу.")
     name = _clean(name, NAME_MAX)
@@ -385,7 +412,8 @@ def create(conn, telegram_id, group, name, budget, exchange_date):
                 "created_at": now, "drawn_at": None}
         mine = members.get(telegram_id) or {"game_key": key, "telegram_id": telegram_id, "wishes": "", "stoplist": "",
                                             "joined_at": now, "seq": max((m["seq"] or 0 for m in members.values()), default=0) + 1}
-        members[telegram_id] = dict(mine, name=name, active=1, target_id=None, updated_at=now)
+        members[telegram_id] = dict(mine, name=name, active=1, target_id=None, updated_at=now,
+                                    username=_clean_username(username))
         # создание пишется сразу: игра группы не должна пропасть при перезапуске сервера
         _write(conn, [game], list(members.values()))
         state.games[key], state.members[key] = game, members
@@ -394,7 +422,7 @@ def create(conn, telegram_id, group, name, budget, exchange_date):
     return []
 
 
-def join(conn, telegram_id, group, name):
+def join(conn, telegram_id, group, name, username=None):
     name = _clean(name, NAME_MAX)
     if not name:
         raise SantaError("no_name", "Напиши, как тебя зовут в группе.")
@@ -414,7 +442,7 @@ def join(conn, telegram_id, group, name):
         member = members.get(telegram_id) or {
             "game_key": key, "telegram_id": telegram_id, "wishes": "", "stoplist": "", "joined_at": now,
             "seq": max((m["seq"] or 0 for m in members.values()), default=0) + 1}
-        member = dict(member, name=name, active=1, target_id=None, updated_at=now)
+        member = dict(member, name=name, active=1, target_id=None, updated_at=now, username=_clean_username(username))
         changed = [telegram_id]
         if game["status"] == "drawn":
             # встраиваем в круг: случайный дарящий теперь дарит новичку, а новичок - его прежнему подопечному
@@ -425,8 +453,8 @@ def join(conn, telegram_id, group, name):
             member["target_id"] = target
             changed.append(giver)
             notices.append((giver, f"🎅 Твой подопечный в Тайном Санте поменялся: в игру вступил новый человек. "
-                                   f"Теперь ты даришь: {name}."))
-            notices.append((telegram_id, f"🎅 Ты в игре! Ты даришь: {members[target]['name']}. {_terms(game)}"))
+                                   f"Теперь ты даришь: {_who(member)}."))
+            notices.append((telegram_id, f"🎅 Ты в игре! Ты даришь: {_who(members[target])}. {_terms(game)}"))
         members[telegram_id] = member
         _dirty(state, key, *changed)
     return notices
@@ -448,7 +476,7 @@ def _drop(state, game, telegram_id, now):
             members[giver] = dict(members[giver], target_id=new_target)
             changed.append(giver)
             notices.append((giver, f"🎅 Твой подопечный в Тайном Санте поменялся: один участник вышел из игры. "
-                                   f"Теперь ты даришь: {members[new_target]['name']}."))
+                                   f"Теперь ты даришь: {_who(members[new_target])}."))
     members[telegram_id] = dict(member, active=0, target_id=None, updated_at=now)
     _dirty(state, key, *changed)
     return notices
@@ -556,7 +584,7 @@ def draw(conn, telegram_id, group):
         game = state.games[key]
         members = state.members[key]
         return [(giver, f"🎅 Жеребьёвка Тайного Санты в группе {_group_label(game)} прошла!\n\n"
-                        f"Ты даришь: {members[target]['name']}.\n{_terms(game)}\n\n"
+                        f"Ты даришь: {_who(members[target])}.\n{_terms(game)}\n\n"
                         "Пожелания и стоп-лист подопечного - в приложении: «Другое» → «Тайный Санта».")
                 for giver, target in ring.items()]
 
@@ -585,7 +613,7 @@ def daily(conn, today=None):
             for tid, m in active.items():
                 target = active.get(m["target_id"])
                 if target:
-                    notices.append((tid, f"🎅 Завтра обмен подарками Тайного Санты! Ты даришь: {target['name']}."))
+                    notices.append((tid, f"🎅 Завтра обмен подарками Тайного Санты! Ты даришь: {_who(target)}."))
             state.games[key] = dict(game, reminded=game["exchange_date"])
             _write_now(conn, state, key)
     return notices

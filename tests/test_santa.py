@@ -134,7 +134,7 @@ def test_pairs_stay_secret(env):
         assert data["target"]["name"] == names[ring[user]]
         # в ответе нет ни telegram_id, ни чужих пар: только своя карточка и подопечный
         assert "target_id" not in response.text and "telegram_id" not in response.text
-        assert all(set(m) == {"id", "name", "me", "organizer", "filled"} for m in data["members"])
+        assert all(set(m) == {"id", "name", "username", "me", "organizer", "filled"} for m in data["members"])
     assert env.post(1, "/draw").json()["detail"]["code"] == "already_drawn"
 
 
@@ -304,3 +304,68 @@ def test_first_load_works_right_after_machine_start(env, monkeypatch):
     """Ошибка из CI: на свежей машине time.monotonic() меньше минуты, и первая загрузка считалась «повтором»."""
     monkeypatch.setattr(santa.time, "monotonic", lambda: 5.0)
     assert env.view(1)["can_create"] is True
+
+
+def signed(user_id, username):
+    """initData с @username, как его выдаёт Telegram."""
+    import hashlib, hmac, json
+    from urllib.parse import urlencode
+    params = {"auth_date": str(int(time.time())),
+              "user": json.dumps({"id": user_id, "first_name": "Т", "username": username})}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(params.items()))
+    secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    params["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return {"X-Init-Data": urlencode(params)}
+
+
+def test_usernames_in_list_target_card_and_bot_messages(env):
+    names = {1: "artem_k", 2: "anya_s", 3: None}
+    def post(user, path, **body):
+        headers = signed(user, names[user]) if names[user] else {"X-Init-Data": init_data(user)}
+        return env.client.post(f"/api/santa{path}", json=body, headers=headers)
+    key = santa.game_key(GROUP, santa.season_of(santa._today()))
+    assert post(1, "/create", name="Артём", exchange_date=soon()).status_code == 200
+    post(2, "/join", name="Аня")
+    post(3, "/join", name="Илья")  # у кого нет @username, показывается только имя
+    members = {m["name"]: m["username"] for m in env.view(3)["game"]["members"]}
+    assert members == {"Артём": "artem_k", "Аня": "anya_s", "Илья": None}
+    post(1, "/draw")
+    env.wait_sent(3)
+    ring = ring_of(env.conn, key)
+    by_id = {1: ("Артём", "artem_k"), 2: ("Аня", "anya_s"), 3: ("Илья", None)}
+    for chat, text in env.sent:
+        name, username = by_id[ring[chat]]
+        assert f"Ты даришь: {name}" + (f" (@{username})" if username else ".") in text
+    giver = next(g for g, t in ring.items() if t == 2)
+    assert env.view(giver)["game"]["target"]["username"] == "anya_s"
+
+
+def test_username_change_is_remembered_without_database(env, monkeypatch):
+    start_game(env, players=3)
+    writes = []
+    real_write = santa._write
+    monkeypatch.setattr(santa, "_write", lambda *a: writes.append(1) or real_write(*a))
+    env.client.get("/api/santa", headers=signed(2, "new_name"))
+    env.client.get("/api/santa", headers=signed(2, "new_name"))
+    assert writes == []  # только память, в базу уйдёт с пачкой
+    assert {m["username"] for m in env.view(1)["game"]["members"]} >= {"new_name"}
+    santa.flush(env.conn)
+    restarted = init_db(env.path)
+    santa.load(restarted)
+    key = santa.game_key(GROUP, santa.season_of(santa._today()))
+    assert santa._state(restarted).members[key][2]["username"] == "new_name"
+    # пришёл кто-то с мусором вместо username - не сохраняем
+    assert santa._clean_username("@bad name!") is None and santa._clean_username("@ok_name") == "ok_name"
+
+
+def test_old_database_gets_username_column(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE santa_members (game_key TEXT NOT NULL, telegram_id INTEGER NOT NULL, seq INTEGER, "
+                "name TEXT, wishes TEXT, stoplist TEXT, target_id INTEGER, active INTEGER, joined_at TEXT, "
+                "updated_at TEXT, PRIMARY KEY (game_key, telegram_id))")
+    raw.commit()
+    raw.close()
+    conn = init_db(path)
+    assert "username" in {row[1] for row in conn.execute("PRAGMA table_info(santa_members)")}

@@ -563,6 +563,8 @@
   .santa-member span { flex: 1; word-break: break-word; }
   .santa-member small { color: var(--hint); font-size: 12px; }
   .santa-member button { background: var(--card-pressed); border: none; color: var(--text); border-radius: 8px; padding: 6px 9px; font-size: 13px; }
+  .santa-member .santa-at, .santa-at { background: none; padding: 0; color: var(--accent); font-size: 13px; border-radius: 0; }
+  .santa-at-big { display: block; margin: -6px auto 12px; font-size: 16px; font-weight: 600; }
   .santa-error { color: #ff453a; font-size: 13px; margin-top: 8px; min-height: 0; }
   .santa-ok { color: #30d158; font-size: 13px; margin-top: 8px; }
   .santa-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
@@ -2020,6 +2022,11 @@ function santaTerms(g) {
   return `<div class="santa-terms">${parts.join(", ")}</div>`;
 }
 
+// @username из Telegram: нажатие открывает чат с человеком
+function santaUser(username) {
+  return username ? `<button class="link-btn santa-at santa-at-big" data-user="${esc(username)}">@${esc(username)}</button>` : "";
+}
+
 function myTelegramName() {
   const u = tg.initDataUnsafe?.user || {};
   return [u.first_name, u.last_name].filter(Boolean).join(" ");
@@ -2056,7 +2063,7 @@ function renderSanta() {
     if (g.target) {
       const t = g.target;
       html += `<div class="santa-card santa-target"><div class="santa-terms">Ты даришь</div>
-        <div class="santa-who">${esc(t.name)}</div>
+        <div class="santa-who">${esc(t.name)}</div>${santaUser(t.username)}
         <div class="santa-field"><b>Пожелания</b><div>${esc(t.wishes) || "пока не написал(а)"}</div></div>
         <div class="santa-field"><b>Не дарить</b><div>${esc(t.stoplist) || "ничего не указано"}</div></div>
         ${t.updated_at ? `<div class="santa-terms" style="margin-top:8px;font-size:12px">карточка обновлена ${santaDate(t.updated_at.slice(0, 10))}</div>` : ""}
@@ -2082,6 +2089,7 @@ function renderSanta() {
 
     html += `<div class="santa-card"><h2>Участники (${g.count})</h2>` + g.members.map(m =>
       `<div class="santa-member"><span>${esc(m.name)}${m.me ? " <small>(ты)</small>" : ""}${m.organizer ? " 👑" : ""}
+        ${m.username ? `<br><button class="link-btn santa-at" data-user="${esc(m.username)}">@${esc(m.username)}</button>` : ""}
         ${m.filled ? "" : " <small>карточка пустая</small>"}</span>` +
       (g.organizer && !m.me ? `<button data-santa="org" data-id="${m.id}" aria-label="Сделать организатором">👑</button>
         <button data-santa="remove" data-id="${m.id}" aria-label="Убрать из игры">✕</button>` : "") + `</div>`).join("") + `</div>`;
@@ -2120,6 +2128,12 @@ async function santaDo(action, body, confirmText) {
 }
 
 santaRoot.addEventListener("click", async (e) => {
+  const at = e.target.closest("[data-user]");
+  if (at) {
+    const url = "https://t.me/" + encodeURIComponent(at.dataset.user);
+    try { tg.openTelegramLink(url); } catch (err) { window.open(url, "_blank"); }
+    return;
+  }
   const btn = e.target.closest("[data-santa], [data-open-group]");
   if (!btn) return;
   if (btn.dataset.openGroup !== undefined) return openGroupScreen();
