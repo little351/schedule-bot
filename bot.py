@@ -17,6 +17,7 @@ from telegram.ext import (
 
 import attendance
 import lms_sync
+import santa
 from parser import parse_file
 from schedule_parsers import upload_dir
 from schedule_parsers.common import load_config
@@ -430,7 +431,8 @@ BACKUP_TITLES = {"users": "пользователей", "notes": "заметок
                  "tetris_scores": "рекордов игры «Блоки»",
                  "tetris_hard_scores": "рекордов «Блоков» (сложный)",
                  "blocks_wallet": "кошельков игры «Блоки»",
-                 "sync_state": "настроек подгрузки"}
+                 "sync_state": "настроек подгрузки",
+                 "santa_games": "игр «Тайный Санта»", "santa_members": "участников «Тайного Санты»"}
 
 
 def make_backup(conn):
@@ -499,6 +501,10 @@ async def users_flush_now():
         await asyncio.to_thread(flush_users, conn)
     except Exception:
         logger.exception("не удалось сбросить накопленное в базу, попробую в следующий раз")
+    try:
+        await asyncio.to_thread(santa.flush, conn)
+    except Exception:
+        logger.exception("не удалось сбросить правки «Тайного Санты», попробую в следующий раз")
 
 
 async def users_flusher():
@@ -894,7 +900,7 @@ async def run_due_jobs(bot, source):
     async with _jobs_lock:
         job_status.update(checked_at=datetime.now(timezone.utc), source=source)
         for name, job in (("резервная копия", backup_if_due), ("подгрузка расписания", lms_if_due),
-                          ("проверка автозадач", warn_if_stale)):
+                          ("проверка автозадач", warn_if_stale), ("Тайный Санта", santa_daily)):
             try:
                 await job(bot)
             except Exception as e:
@@ -906,6 +912,73 @@ async def run_due_jobs(bot, source):
                 except Exception:
                     logger.exception("не удалось сообщить владельцу об ошибке автозадачи")
     return True
+
+
+async def santa_daily(bot):
+    """«Тайный Санта»: напоминание за день до обмена и закрытие прошедших игр (данные из памяти)."""
+    notices = await asyncio.to_thread(santa.daily, conn)
+    for chat_id, text in notices:
+        try:
+            await send_santa(bot, chat_id, text)
+        except TelegramError:
+            logger.info("напоминание Санты не доставлено %s", chat_id)
+        await asyncio.sleep(0.05)
+
+
+SANTA_SCREEN = "screen=santa"
+
+
+def santa_markup():
+    return InlineKeyboardMarkup([[InlineKeyboardButton(
+        "🎅 Открыть Тайного Санту", web_app=WebAppInfo(url=f"{app_url('santa')}&{SANTA_SCREEN}"))]])
+
+
+async def send_santa(bot, chat_id, text):
+    """Сообщение «Тайного Санты» с кнопкой, которая открывает мини-апп сразу на его экране."""
+    await bot.send_message(chat_id=chat_id, text=text, reply_markup=santa_markup())
+
+
+async def santa_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/santa - игры сезона (без пар); /santa N - участники игры N; /santa N org M - сделать M организатором."""
+    args = context.args or []
+    try:
+        games = await asyncio.to_thread(santa.owner_games, conn)
+    except santa.SantaUnavailable:
+        await update.message.reply_text("База недоступна, игры не загружены. Попробуй через минуту.")
+        return
+    if not games:
+        await update.message.reply_text("Игр «Тайный Санта» в этом сезоне нет.")
+        return
+    statuses = {"open": "набор", "drawn": "жеребьёвка прошла"}
+    if not args:
+        lines = [f"{i}. {g['group']} ({g['program']}, {g['course']} курс): {g['count']} уч., "
+                 f"{statuses.get(g['status'], g['status'])}, обмен {g['exchange_date']}, организатор {g['organizer']}"
+                 for i, g in enumerate(games, 1)]
+        lines += ["", "Участники: /santa N. Сменить организатора: /santa N org M."]
+        for part in _chunks("\n".join(lines)):
+            await update.message.reply_text(part)
+        return
+    try:
+        game = games[int(args[0]) - 1]
+    except (ValueError, IndexError):
+        await update.message.reply_text("Нет игры с таким номером, список: /santa")
+        return
+    if len(args) >= 3 and args[1] == "org":
+        try:
+            notices, name = await asyncio.to_thread(santa.owner_set_organizer, conn, game["key"], int(args[2]))
+        except (ValueError, santa.SantaError) as e:
+            await update.message.reply_text(getattr(e, "text", "Номер участника - число из /santa N."))
+            return
+        for chat_id, text in notices:
+            try:
+                await send_santa(context.bot, chat_id, text)
+            except TelegramError:
+                pass
+        await update.message.reply_text(f"Организатор игры {game['group']}: {name}.")
+        return
+    lines = [f"{game['group']}, участники:"] + [f"{seq}. {name}" for seq, name in game["members"]]
+    for part in _chunks("\n".join(lines)):
+        await update.message.reply_text(part)
 
 
 async def auto_scheduler(application):
@@ -1036,6 +1109,16 @@ async def broadcast_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # ссылка-приглашение t.me/<бот>?start=santa: сразу кнопка на экран «Тайного Санты»
+    if context.args and context.args[0] == "santa":
+        if get_user_group(conn, update.effective_user.id):
+            await update.message.reply_text("🎅 Тайный Санта твоей группы - по кнопке ниже.",
+                                            reply_markup=santa_markup())
+            return
+        await update.message.reply_text(START_TEXT, reply_markup=keyboard_for(update))
+        await group_command(update, context)
+        await update.message.reply_text("🎅 Когда выберешь группу, открой Тайного Санту:", reply_markup=santa_markup())
+        return
     await update.message.reply_text(START_TEXT, reply_markup=keyboard_for(update))
     await group_command(update, context)
 
@@ -1378,7 +1461,7 @@ def build_application():
         owner = filters.User(user_id=int(OWNER_ID)) & new_message
         for command, callback in [("users", users_command), ("stats", stats_command), ("lms_check", lms_check_command),
                                   ("backup", backup_command), ("sync", sync_command), ("broadcast", broadcast_command),
-                                  ("health", health_command), ("mark", mark_command)]:
+                                  ("health", health_command), ("mark", mark_command), ("santa", santa_command)]:
             application.add_handler(CommandHandler(command, callback, filters=owner))
         application.add_handler(CallbackQueryHandler(broadcast_button, pattern=r"^bc:"))
         application.add_handler(CallbackQueryHandler(mark_button, pattern=r"^mk:"))

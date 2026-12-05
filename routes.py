@@ -1,4 +1,5 @@
 """HTTP API мини-приложения. Используется и боевым сервером (main.py), и локальным (api.py)."""
+import asyncio
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from database import (
 )
 from formatting import trim_trailing_empty
 import lms_sync
+import santa
 from telegram_auth import MAX_AGE_SECONDS, READ_MAX_AGE_SECONDS, validate_init_data
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,41 @@ class GroupBody(BaseModel):
     group: str
     program: Optional[str] = None
     course: Optional[int] = None
+
+
+class SantaCreate(BaseModel):
+    telegram_id: int = 0
+    name: str = ""
+    budget: str = ""
+    exchange_date: str = ""
+
+
+class SantaJoin(BaseModel):
+    telegram_id: int = 0
+    name: str = ""
+
+
+class SantaCard(BaseModel):
+    telegram_id: int = 0
+    name: str = ""
+    wishes: str = ""
+    stoplist: str = ""
+
+
+class SantaMember(BaseModel):
+    telegram_id: int = 0
+    member: int
+
+
+class SantaSettings(BaseModel):
+    telegram_id: int = 0
+    budget: Optional[str] = None
+    exchange_date: Optional[str] = None
+    joins_open: Optional[bool] = None
+
+
+class SantaPlain(BaseModel):
+    telegram_id: int = 0
 
 
 class VisitBody(BaseModel):
@@ -138,10 +175,13 @@ def schedule_freshness(group):
     return out
 
 
-def build_router(conn, bot_token, send_campus_map=None) -> APIRouter:
-    """send_campus_map(chat_id) - корутина, которая присылает схему вуза в чат с ботом (без бота - None)."""
+def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_username=None) -> APIRouter:
+    """send_campus_map(chat_id) - корутина, которая присылает схему вуза в чат с ботом (без бота - None).
+    notify(chat_id, text) - корутина, сообщение от бота с кнопкой «Тайного Санты»; bot_username() - имя бота
+    для ссылки-приглашения (без бота - None)."""
     router = APIRouter(prefix="/api")
     campus_map_sent = {}  # telegram_id -> когда последний раз отправляли схему
+    notify_tasks = set()
 
     def request_user(init_data, telegram_id, required=True, max_age=MAX_AGE_SECONDS):
         """Кто спрашивает: id из подписанных данных Telegram (заголовок X-Init-Data), чтобы нельзя было
@@ -310,6 +350,83 @@ def build_router(conn, bot_token, send_campus_map=None) -> APIRouter:
             campus_map_sent.pop(user["id"], None)
             raise HTTPException(status_code=502, detail="send_failed")  # например, бот заблокирован
         return {"ok": True}
+
+    # --- «Тайный Санта» (santa.py): всё из памяти сервера, в базу - только редкие записи ---
+    def santa_out(user_id):
+        result = santa.view(conn, user_id, get_user_group(conn, user_id))
+        try:
+            username = bot_username() if bot_username else None
+        except Exception:  # бот ещё не инициализирован
+            username = None
+        result["invite"] = f"https://t.me/{username}?start=santa" if username else None
+        return result
+
+    async def send_notices(notices):
+        for chat_id, text in notices:
+            try:
+                await notify(chat_id, text)
+            except Exception:
+                logger.info("уведомление Санты не доставлено %s (бот заблокирован?)", chat_id)
+            await asyncio.sleep(0.05)  # Telegram пропускает около 30 сообщений в секунду
+
+    async def santa_action(user_id, action, *args):
+        def run():
+            notices = action(conn, user_id, get_user_group(conn, user_id), *args)
+            return notices, santa_out(user_id)
+        try:
+            notices, result = await asyncio.to_thread(run)
+        except santa.SantaError as e:
+            raise HTTPException(status_code=400, detail={"code": e.code, "text": e.text})
+        except santa.SantaUnavailable:
+            raise HTTPException(status_code=503, detail="santa_unavailable")
+        if notices and notify:
+            task = asyncio.create_task(send_notices(notices))  # ответ мини-аппу не ждёт рассылки
+            notify_tasks.add(task)
+            task.add_done_callback(notify_tasks.discard)
+        return result
+
+    @router.get("/santa")
+    def santa_view(telegram_id: int = 0, x_init_data: str = Header(default="")):
+        user_id = request_user(x_init_data, telegram_id, max_age=READ_MAX_AGE_SECONDS)
+        try:
+            return santa_out(user_id)
+        except santa.SantaUnavailable:
+            raise HTTPException(status_code=503, detail="santa_unavailable")
+
+    @router.post("/santa/create")
+    async def santa_create(body: SantaCreate, x_init_data: str = Header(default="")):
+        user_id = request_user(x_init_data, body.telegram_id)
+        return await santa_action(user_id, santa.create, body.name, body.budget, body.exchange_date)
+
+    @router.post("/santa/join")
+    async def santa_join(body: SantaJoin, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.join, body.name)
+
+    @router.post("/santa/leave")
+    async def santa_leave(body: SantaPlain, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.leave)
+
+    @router.post("/santa/card")
+    async def santa_card(body: SantaCard, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.save_card,
+                                  body.name, body.wishes, body.stoplist)
+
+    @router.post("/santa/remove")
+    async def santa_remove(body: SantaMember, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.remove, body.member)
+
+    @router.post("/santa/organizer")
+    async def santa_organizer(body: SantaMember, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.set_organizer, body.member)
+
+    @router.post("/santa/settings")
+    async def santa_settings(body: SantaSettings, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.settings,
+                                  body.budget, body.exchange_date, body.joins_open)
+
+    @router.post("/santa/draw")
+    async def santa_draw(body: SantaPlain, x_init_data: str = Header(default="")):
+        return await santa_action(request_user(x_init_data, body.telegram_id), santa.draw)
 
     def game_key(game):
         if game not in GAME_TABLES:
