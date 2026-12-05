@@ -53,7 +53,7 @@ class _State:
     def __init__(self):
         self.lock = threading.RLock()
         self.loaded = False
-        self.tried = 0.0
+        self.tried = None  # когда последний раз не удалось загрузить (None - ещё не пробовали)
         self.games = {}  # game_key -> dict (колонки GAME_COLUMNS)
         self.members = {}  # game_key -> {telegram_id: dict (колонки MEMBER_COLUMNS)}
         self.dirty_games = set()
@@ -137,11 +137,13 @@ def _ensure_loaded(conn):
     with state.lock:
         if state.loaded:
             return state
-        if time.monotonic() - state.tried < RETRY_SECONDS:
+        # time.monotonic() на только что запущенной машине бывает меньше минуты: без None первая загрузка не шла бы
+        if state.tried is not None and time.monotonic() - state.tried < RETRY_SECONDS:
             raise SantaUnavailable()
         state.tried = time.monotonic()
     try:
         load(conn)
+        state.tried = None
     except Exception:
         logger.exception("не удалось загрузить «Тайного Санту» из базы")
         raise SantaUnavailable()
@@ -157,7 +159,7 @@ def forget(conn):
     state = _state(conn)
     with state.lock:
         if not state.dirty_games and not state.dirty_members:
-            state.loaded, state.tried, state.games, state.members = False, 0.0, {}, {}
+            state.loaded, state.tried, state.games, state.members = False, None, {}, {}
 
 
 GAME_UPSERT = (f"INSERT INTO santa_games ({', '.join(GAME_COLUMNS)}) VALUES ({', '.join('?' * len(GAME_COLUMNS))}) "

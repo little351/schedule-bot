@@ -298,3 +298,9 @@ def test_bot_button_opens_santa_screen():
     import bot
     url = bot.santa_markup().inline_keyboard[0][0].web_app.url
     assert "screen=santa" in url and "src=santa" in url
+
+
+def test_first_load_works_right_after_machine_start(env, monkeypatch):
+    """Ошибка из CI: на свежей машине time.monotonic() меньше минуты, и первая загрузка считалась «повтором»."""
+    monkeypatch.setattr(santa.time, "monotonic", lambda: 5.0)
+    assert env.view(1)["can_create"] is True
