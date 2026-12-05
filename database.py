@@ -49,6 +49,8 @@ SANTA_MEMBERS_SQL = """
         PRIMARY KEY (game_key, telegram_id)
     )
 """
+# колонки участников Санты, добавленные позже (миграция при старте): @username из Telegram
+SANTA_MEMBER_EXTRA_COLUMNS = [("username", "TEXT")]
 logger = logging.getLogger(__name__)
 _pg_local = threading.local()  # соединение, открытое pg_session() в этом потоке
 _pg_schema_ready = False
@@ -162,6 +164,8 @@ def _create_pg_schema(cur):
     # «Тайный Санта»: игры групп и участники (кому дарит - в строке участника), см. santa.py
     cur.execute(SANTA_GAMES_SQL.replace("ID_TYPE", "BIGINT"))
     cur.execute(SANTA_MEMBERS_SQL.replace("ID_TYPE", "BIGINT"))
+    for column, column_type in SANTA_MEMBER_EXTRA_COLUMNS:
+        cur.execute(f"ALTER TABLE santa_members ADD COLUMN IF NOT EXISTS {column} {column_type}")
 
 
 if PG_DSN:
@@ -293,6 +297,7 @@ def init_db(path="schedule.db"):
                  "updated_at TEXT)")
     conn.execute(SANTA_GAMES_SQL.replace("ID_TYPE", "INTEGER"))
     conn.execute(SANTA_MEMBERS_SQL.replace("ID_TYPE", "INTEGER"))
+    _add_missing_columns(conn, "santa_members", SANTA_MEMBER_EXTRA_COLUMNS)
     conn.commit()
     return conn
 
@@ -652,7 +657,7 @@ BACKUP_TABLES = {
     "santa_games": ["game_key", "season", "program", "course", "group_name", "organizer_id", "budget",
                     "exchange_date", "status", "joins_open", "reminded", "created_at", "drawn_at"],
     "santa_members": ["game_key", "telegram_id", "seq", "name", "wishes", "stoplist", "target_id", "active",
-                      "joined_at", "updated_at"],
+                      "joined_at", "updated_at", "username"],
 }
 # по каким колонкам запись из копии считается уже существующей (её не трогаем: в базе она свежее)
 BACKUP_KEYS = {
