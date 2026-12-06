@@ -532,8 +532,30 @@
   }
 
   /* --- Тайный Санта --- */
-  .santa-banner { background: rgba(255, 55, 95, 0.16); }
-  .santa-banner .link-btn { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  /* кнопка «Тайный Санта» над нижней панелью: в сезон у всех, только на «Расписании» */
+  .santa-fab {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 12px);
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 90, 110, 0.45);
+    background: #3a1820;
+    color: #fff;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  }
+  .santa-fab[hidden] { display: none; }
+  .santa-fab .santa-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff453a; }
+  .santa-fab .santa-dot[hidden] { display: none; }
+  body.has-santa-fab { padding-bottom: 140px; }  /* последняя пара не уходит под кнопку */
   .menu-icon.red { background: rgba(255, 55, 95, 0.18); }
   .santa-card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
   .santa-card h2 { font-size: 15px; margin: 0 0 8px; }
@@ -778,11 +800,6 @@
     <button class="chevron" id="nextBtn">›</button>
   </div>
 
-  <div class="changes-banner santa-banner" id="santaBanner" hidden>
-    <span id="santaBannerText"></span>
-    <button class="link-btn" id="santaBannerOpen">Открыть</button>
-    <button class="changes-close" id="santaBannerClose" aria-label="Закрыть">✕</button>
-  </div>
   <div class="changes-banner" id="changesBanner" hidden>
     <span id="changesText"></span>
     <button class="changes-close" id="changesClose" aria-label="Закрыть">✕</button>
@@ -953,6 +970,7 @@
 </div>
 
 <div class="tab-bar">
+  <button class="santa-fab" id="santaFab" hidden><span id="santaFabText">🎅 Тайный Санта</span><span class="santa-dot" id="santaFabDot" hidden></span></button>
   <button class="tab-btn active" id="tabSchedule">
     <span class="tab-icon">📅</span>
     Расписание
@@ -1426,6 +1444,7 @@ function showTab(tab) {
     t.page.style.display = t === tab ? "" : "none";
     t.btn.classList.toggle("active", t === tab);
   }
+  showSantaFab();
 }
 const TAB_STATS = ["tab.schedule", "tab.important", "tab.other"];
 for (const tab of tabs) {
@@ -1981,7 +2000,7 @@ renderRand();
 
 // --- Тайный Санта: игра группы, карточки, жеребьёвка. Данные сервер держит в памяти, база не дёргается ---
 const santaRoot = document.getElementById("santaRoot");
-const SANTA_SEEN = "santaBanner:";  // какие плашки о Санте человек закрыл (только этот телефон)
+const SANTA_SEEN = "santaBanner:";  // какие новости о Санте человек уже видел (только этот телефон; имя ключа от старой плашки)
 let santa = null;  // последний ответ /api/santa
 let santaBusy = false;
 
@@ -2182,40 +2201,45 @@ async function loadSanta() {
   try {
     santa = await santaApi("");
     renderSanta();
+    markSantaSeen();
     showSantaBanner();
   } catch (e) {
     santaRoot.innerHTML = `<div class="notes-empty">${esc(e.message)}</div>`;
   }
 }
 
-// плашка на экране расписания: в группе создали игру (пока не вступил) или прошла жеребьёвка
-function santaBannerInfo() {
+// кнопка «Тайный Санта» над нижней панелью: в сезон видна всем (и без игры в группе), только на «Расписании».
+// Красная точка: в группе началась игра (ещё не вступил) или прошла жеребьёвка; гаснет, когда экран Санты открыли.
+// Что новость видели, помнит только этот телефон.
+function santaNews() {
   const g = santa && santa.game;
   if (!g) return null;
-  if (!g.member && g.can_join) return { key: SANTA_SEEN + "new:" + g.key,
-    text: `🎅 В группе ${g.group} начался Тайный Санта` };
-  if (g.member && g.target) return { key: SANTA_SEEN + "drawn:" + g.key, text: "🎅 Жеребьёвка прошла: посмотри, кому даришь" };
+  if (!g.member && g.can_join) return SANTA_SEEN + "new:" + g.key;
+  if (g.member && g.target) return SANTA_SEEN + "drawn:" + g.key;
   return null;
 }
-function showSantaBanner() {
-  const banner = document.getElementById("santaBanner");
-  const info = santaBannerInfo();
-  let seen = false;
-  try { seen = info && localStorage.getItem(info.key) === "1"; } catch (e) {}
-  banner.hidden = !info || seen;
-  if (info) document.getElementById("santaBannerText").textContent = info.text;
+function showSantaFab() {
+  const fab = document.getElementById("santaFab");
+  const visible = santaSeason() && tabs[0].page.style.display !== "none";
+  fab.hidden = !visible;
+  document.body.classList.toggle("has-santa-fab", visible);
+  const g = santa && santa.game;
+  document.getElementById("santaFabText").textContent = g && g.member && g.target ? "🎁 Кому я дарю" : "🎅 Тайный Санта";
+  const key = santaNews();
+  let seen = true;
+  try { seen = !key || localStorage.getItem(key) === "1"; } catch (e) {}
+  document.getElementById("santaFabDot").hidden = seen;
+}
+function showSantaBanner() {  // старое имя: вызывается после каждого ответа /api/santa
+  showSantaFab();
   document.getElementById("santaMenu").hidden = !(santaSeason() || (santa && santa.game));
 }
-function hideSantaBanner() {
-  const info = santaBannerInfo();
-  if (info) { try { localStorage.setItem(info.key, "1"); } catch (e) {} }
-  document.getElementById("santaBanner").hidden = true;
+function markSantaSeen() {
+  const key = santaNews();
+  if (key) { try { localStorage.setItem(key, "1"); } catch (e) {} }
+  showSantaFab();
 }
-document.getElementById("santaBannerClose").addEventListener("click", hideSantaBanner);
-document.getElementById("santaBannerOpen").addEventListener("click", () => {
-  hideSantaBanner();
-  openSantaScreen();
-});
+document.getElementById("santaFab").addEventListener("click", openSantaScreen);
 function openSantaScreen() {
   showTab(tabs[2]);
   showOther("paneSanta");
@@ -2229,6 +2253,7 @@ async function refreshSanta() {
   } catch (e) {}
 }
 document.getElementById("santaMenu").hidden = !santaSeason();
+showSantaFab();
 
 // --- Копирование номера для перевода по СБП ---
 const PHONE_NUMBER = "89995567597";
