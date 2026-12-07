@@ -112,3 +112,43 @@ def test_owner_button_is_not_taken_as_teacher_password(b):
     context.bot_data["mark_password"] = "tok"
     asyncio.run(bot.handle_message(update, context))
     assert calls[-1][0] == "stats_command" and context.bot_data["mark_password"] == "tok"
+
+
+def test_group_chats_get_no_mini_app_buttons(monkeypatch):
+    """В групповом чате Telegram не принимает кнопку мини-аппа: сообщение с ней не отправлялось вовсе (5-8)."""
+    import bot
+    from database import GroupRef
+    group = GroupRef("49.03.04", 1, "10 группа")
+    monkeypatch.setattr(bot, "find_groups", lambda conn, text: [group])
+    monkeypatch.setattr(bot, "set_user_group", lambda *a: None)
+
+    def has_web_app(markup):
+        return any(btn.web_app for row in markup.inline_keyboard for btn in row)
+
+    assert has_web_app(bot.actions_markup()) and not has_web_app(bot.actions_markup(False))
+    update, context, sent = make(7, "10", chat_type="group")
+    asyncio.run(bot.handle_message(update, context))
+    assert "Готово" in sent[-1][0] and not has_web_app(sent[-1][1])
+    update, context, sent = make(7, "10")
+    asyncio.run(bot.handle_message(update, context))
+    assert has_web_app(sent[-1][1])
+    update, context, sent = make(7, "/app", chat_type="group")
+    asyncio.run(bot.app_command(update, context))
+    assert "личке" in sent[-1][0] and sent[-1][1] is None
+
+
+def test_document_without_file_name_does_not_crash(monkeypatch):
+    """Документ без имени от владельца ронял обработчик (5-12): теперь короткий ответ."""
+    import bot
+    monkeypatch.setattr(bot, "OWNER_ID", "7")
+    update, context, sent = make(7, None)
+    update.message.document = SimpleNamespace(file_name=None, file_id="x")
+    asyncio.run(bot.handle_document(update, context))
+    assert "нет имени" in sent[-1][0]
+
+
+def test_teacher_search_ignores_yo():
+    """Поиск преподавателей: «семенов» находит «Семёнова» (3-4)."""
+    page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "index.html"),
+                encoding="utf-8").read()
+    assert 'replace(/ё/g, "е")' in page and "searchText(t.name).includes(q)" in page
