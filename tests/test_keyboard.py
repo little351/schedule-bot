@@ -152,3 +152,39 @@ def test_teacher_search_ignores_yo():
     page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "index.html"),
                 encoding="utf-8").read()
     assert 'replace(/ё/g, "е")' in page and "searchText(t.name).includes(q)" in page
+
+
+def test_slow_database_does_not_freeze_other_users(monkeypatch):
+    """Пока Neon просыпается (секунды), бот отвечает остальным: запрос к базе идёт в отдельном потоке,
+    а не останавливает весь бот (выбор группы номером, /week при незагруженном кеше)."""
+    import time
+    import bot
+    from database import GroupRef
+    group = GroupRef("49.03.04", 1, "10 группа")
+
+    def slow_set(conn, telegram_id, g):
+        time.sleep(0.5)
+
+    def slow_get(conn, telegram_id):
+        time.sleep(0.5)
+        return None
+
+    monkeypatch.setattr(bot, "find_groups", lambda conn, text: [group])
+    monkeypatch.setattr(bot, "set_user_group", slow_set)
+    monkeypatch.setattr(bot, "get_user_group", slow_get)
+
+    async def scenario():
+        ticks = []
+
+        async def other_users():
+            for _ in range(10):
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.02)
+
+        update, context, sent = make(7, "10")
+        week_update, week_context, week_sent = make(8, "/week")
+        started = time.monotonic()
+        await asyncio.gather(bot.handle_message(update, context), bot.week(week_update, week_context), other_users())
+        assert sent and "Готово" in sent[-1][0] and week_sent[-1][0] == bot.NO_GROUP_MSG
+        assert len(ticks) == 10 and ticks[-1] - started < 0.45  # остальные обслуживались, пока база «думала»
+    asyncio.run(scenario())
