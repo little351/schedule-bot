@@ -10,7 +10,7 @@ from telegram import Update
 
 from bot import (build_application, post_init, conn, load_schedules, auto_scheduler, run_due_jobs, send_campus_map, TOKEN,
                  users_flusher, users_flush_now, send_santa)
-from database import warm_cache
+from database import db_session, warm_cache
 from routes import add_common_middleware, build_router
 
 PUBLIC_URL = os.environ["PUBLIC_URL"].rstrip("/")
@@ -27,10 +27,11 @@ application = build_application()
 async def lifespan(app):
     # при каждом старте перезаливаем расписание из data/ (.xlsx и .xls, включая подпапки data/1k ... data/5k): файлы - источник истины,
     # так новый файл подхватывается простым перезапуском (таблица users не трогается)
-    load_schedules()
-    # группы пользователей и состояние автозадач - в память одним заходом в базу; дальше /week, кнопки
-    # и мини-апп к базе не обращаются, и она спит (Neon считает время работы)
-    warm_cache(conn)
+    # группы пользователей и состояние автозадач - в память; дальше /week, кнопки и мини-апп к базе не
+    # обращаются, и она спит (Neon считает время работы). Весь старт - одним соединением с базой
+    with db_session():
+        load_schedules()
+        warm_cache(conn)
 
     await application.initialize()
     await post_init(application)

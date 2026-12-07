@@ -85,6 +85,31 @@ def pg_session():
 
 
 @contextmanager
+def db_session():
+    """Несколько запросов подряд (действие в мини-аппе, старт сервера) одним соединением, а не соединением
+    на каждый запрос. Без Postgres ничего не делает. Если база не открылась, блок всё равно выполняется:
+    каждый запрос внутри попробует сам и сам сообщит об ошибке, как без этой обёртки."""
+    if not PG_DSN or getattr(_pg_local, "conn", None) is not None:
+        yield
+        return
+    connection = None
+    try:
+        _ensure_pg_schema()
+        connection = _pg_open()
+    except Exception:
+        logger.exception("не удалось открыть соединение с базой, запросы пойдут по одному")
+    if connection is None:
+        yield
+        return
+    _pg_local.conn = connection
+    try:
+        yield
+    finally:
+        _pg_local.conn = None
+        connection.close()
+
+
+@contextmanager
 def pg_cursor():
     shared = getattr(_pg_local, "conn", None)
     if shared is not None:
@@ -404,7 +429,10 @@ def warm_cache(conn):
     try:
         with (pg_session() if PG_DSN else _nothing()):
             load_user_groups(conn)
-            _load_sync_state(conn)
+            with _memory(conn).lock:
+                sync_loaded = _memory(conn).sync is not None
+            if not sync_loaded:  # при старте его уже прочитала загрузка расписания (load_schedules)
+                _load_sync_state(conn)
             # «Тайный Санта» текущего сезона (несколько КБ) - тем же заходом: плашка об игре на экране расписания
             # и сам экран берут данные из памяти
             import santa
@@ -836,15 +864,23 @@ def list_synced_files(conn, with_content=False):
     return result
 
 
-def list_synced_parsed(conn):
-    """[{key, file_name, parsed, parsed_version}, ...] без содержимого файлов: для старта бота."""
-    query = "SELECT key, file_name, parsed, parsed_version FROM synced_files ORDER BY fetched_at, key"
+def list_synced_parsed(conn, keys=None):
+    """[{key, file_name, parsed, parsed_version}, ...] без содержимого файлов: для старта бота.
+    keys - только эти файлы (готовое расписание остальных не качается из базы зря)."""
+    where, params = "", []
+    if keys is not None:
+        keys = sorted(keys)
+        if not keys:
+            return []
+        where = f" WHERE key IN ({', '.join(['?'] * len(keys))})"
+        params = keys
+    query = f"SELECT key, file_name, parsed, parsed_version FROM synced_files{where} ORDER BY fetched_at, key"
     if PG_DSN:
         with pg_cursor() as cur:
-            cur.execute(query)
+            cur.execute(query.replace("?", "%s"), params)
             rows = cur.fetchall()
     else:
-        rows = conn.execute(query).fetchall()
+        rows = conn.execute(query, params).fetchall()
     return [{"key": key, "file_name": file_name, "parsed": bytes(parsed) if parsed is not None else None,
              "parsed_version": version} for key, file_name, parsed, version in rows]
 

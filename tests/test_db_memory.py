@@ -155,3 +155,107 @@ def test_old_mini_app_track_calls_still_answer(tmp_path):
     app = FastAPI()
     app.include_router(build_router(init_db(str(tmp_path / "t.db")), "123:abc"))
     assert TestClient(app).post("/api/track", json={"init_data": "x", "events": {"tab.other": 1}}).json() == {"ok": True}
+
+
+class FakePg:
+    """Postgres-заглушка: считает открытые соединения и запросы."""
+
+    def __init__(self, fail_open=0):
+        self.opens, self.queries, self.fail_open = 0, [], fail_open
+        outer = self
+
+        class Cursor:
+            rowcount = 1
+            description = None
+
+            def execute(self, sql, params=()):
+                outer.queries.append(sql)
+
+            def fetchone(self):
+                return (0,)
+
+            def fetchall(self):
+                return []
+
+            def close(self):
+                pass
+
+        class Conn:
+            def cursor(self):
+                return Cursor()
+
+            def close(self):
+                pass
+
+        self.conn_class = Conn
+
+    def open(self):
+        if self.fail_open:
+            self.fail_open -= 1
+            raise RuntimeError("Neon не отвечает")
+        self.opens += 1
+        return self.conn_class()
+
+
+def test_db_session_one_connection_and_survives_failed_open(monkeypatch):
+    fake = FakePg()
+    monkeypatch.setattr(database, "PG_DSN", "postgres://test")
+    monkeypatch.setattr(database, "_pg_schema_ready", True)
+    monkeypatch.setattr(database, "_pg_open", fake.open)
+    with database.db_session():
+        for _ in range(3):
+            with database.pg_cursor() as cur:
+                cur.execute("SELECT 1")
+    assert fake.opens == 1 and len(fake.queries) == 3
+    # соединение для блока не открылось: блок всё равно выполняется, запрос пробует сам
+    fake.fail_open = 1
+    with database.db_session():
+        with database.pg_cursor() as cur:
+            cur.execute("SELECT 2")
+    assert fake.opens == 2 and fake.queries[-1] == "SELECT 2"
+    # без Postgres обёртка ничего не делает
+    monkeypatch.setattr(database, "PG_DSN", None)
+    with database.db_session():
+        pass
+
+
+def test_note_actions_use_one_connection(tmp_path, monkeypatch):
+    """Добавление, правка и удаление заметки: одно соединение с Neon на действие (раньше 2–3)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routes import build_router
+    from test_notes import TOKEN, init_data
+    app = FastAPI()
+    app.include_router(build_router(init_db(str(tmp_path / "n.db")), TOKEN))
+    client = TestClient(app)
+    fake = FakePg()
+    monkeypatch.setattr(database, "PG_DSN", "postgres://test")
+    monkeypatch.setattr(database, "_pg_schema_ready", True)
+    monkeypatch.setattr(database, "_pg_open", fake.open)
+    headers = {"X-Init-Data": init_data(1)}
+    assert client.post("/api/notes", json={"subject": "Философия", "text": "реферат"}, headers=headers).status_code == 200
+    assert fake.opens == 1 and len(fake.queries) == 3  # подсчёт, запись, список
+    assert client.patch("/api/notes/1", json={"done": True}, headers=headers).status_code == 200
+    assert client.delete("/api/notes/1", headers=headers).status_code == 200
+    assert fake.opens == 3
+
+
+def test_startup_reads_only_active_synced_files(tmp_path, monkeypatch):
+    """При пробуждении сервера готовое расписание качается из базы только для файлов, которые сейчас на
+    страницах курсов; если подгрузки ещё не было, база за файлами не трогается вовсе."""
+    import lms_sync
+    conn = init_db(str(tmp_path / "s.db"))
+    asked = []
+    monkeypatch.setattr(lms_sync, "list_synced_parsed", lambda c, keys=None: asked.append(keys) or [])
+    monkeypatch.setattr(lms_sync, "disk_records", lambda d: [])
+    lms_sync.merged_records(conn, "data")
+    assert asked == []  # active_keys нет
+    set_sync_state(conn, "active_keys", '["a.xls", "b.xls"]')
+    lms_sync.merged_records(conn, "data")
+    assert asked == [{"a.xls", "b.xls"}]
+    # сама выборка по ключам
+    database.save_synced_file(conn, "a.xls", "a.xls", b"1", "s", "2026-12-01", "{}", 1)
+    database.save_synced_file(conn, "old.xls", "old.xls", b"2", "s", "2026-11-01", "{}", 1)
+    assert [i["key"] for i in database.list_synced_parsed(conn, keys={"a.xls"})] == ["a.xls"]
+    assert database.list_synced_parsed(conn, keys=set()) == []
+    assert len(database.list_synced_parsed(conn)) == 2
