@@ -31,7 +31,8 @@ LEGACY_COURSE = 1
 SYNCED_PARSED_COLUMNS = [("parsed", "BYTEA"), ("parsed_version", "TEXT")]
 
 PG_DSN = os.environ.get("DATABASE_URL")
-# рекорды мини-игр: у каждой игры своя таблица (рекорды прежней игры «Сессия» остаются в game_scores)
+# таблицы рекордов прежних мини-игр («Сессия», «Блоки» и её сложный режим). Самих игр больше нет, таблицы
+# (и кошельки blocks_wallet) создаются, чтобы резервная копия и восстановление работали как раньше; код их не читает
 GAME_TABLES = {"session": "game_scores", "tetris": "tetris_scores", "tetris_hard": "tetris_hard_scores"}
 # «Тайный Санта» (santa.py): строка на игру группы за сезон и строка на участника. Удалённые из игры
 # не стираются, а помечаются active = 0 (вернувшись, человек получает свою карточку обратно)
@@ -1156,104 +1157,3 @@ def get_group_subjects(conn, group: GroupRef, limit=60):
         (group.name, group.program, group.course)).fetchall()
     names = {name for (subject,) in rows for name in subject_names(subject)}
     return sorted(names)[:limit]
-
-
-def save_game_score(conn, telegram_id, name, score, game="session"):
-    """Счёт партии мини-игры: хранится лучший результат игрока (имя обновляется каждый раз)."""
-    table = GAME_TABLES[game]
-    now = now_local().strftime("%Y-%m-%dT%H:%M:%S")
-    if PG_DSN:
-        with pg_cursor() as cur:
-            cur.execute(f"INSERT INTO {table} (telegram_id, name, best, updated_at) VALUES (%s, %s, %s, %s) "
-                        "ON CONFLICT (telegram_id) DO UPDATE SET name = EXCLUDED.name, "
-                        f"best = GREATEST({table}.best, EXCLUDED.best), updated_at = EXCLUDED.updated_at",
-                        (telegram_id, name, score, now))
-        return
-    with conn.lock:
-        conn.execute(f"INSERT INTO {table} (telegram_id, name, best, updated_at) VALUES (?, ?, ?, ?) "
-                     "ON CONFLICT (telegram_id) DO UPDATE SET name = excluded.name, "
-                     f"best = MAX({table}.best, excluded.best), updated_at = excluded.updated_at",
-                     (telegram_id, name, score, now))
-        conn.commit()
-
-
-def game_leaderboard(conn, telegram_id, limit=10, game="session"):
-    """Топ игроков мини-игры и личный рекорд с местом спрашивающего (best/rank = None, если он не играл)."""
-    table = GAME_TABLES[game]
-    if PG_DSN:
-        with pg_cursor() as cur:
-            cur.execute(f"SELECT telegram_id, name, best FROM {table} ORDER BY best DESC, updated_at LIMIT %s",
-                        (limit,))
-            top = cur.fetchall()
-            cur.execute(f"SELECT best FROM {table} WHERE telegram_id = %s", (telegram_id,))
-            mine = cur.fetchone()
-            rank = None
-            if mine:
-                cur.execute(f"SELECT COUNT(*) FROM {table} WHERE best > %s", (mine[0],))
-                rank = cur.fetchone()[0] + 1
-    else:
-        top = conn.execute(f"SELECT telegram_id, name, best FROM {table} ORDER BY best DESC, updated_at LIMIT ?",
-                           (limit,)).fetchall()
-        mine = conn.execute(f"SELECT best FROM {table} WHERE telegram_id = ?", (telegram_id,)).fetchone()
-        rank = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE best > ?", (mine[0],)).fetchone()[0] + 1 \
-            if mine else None
-    return {"top": [{"name": name or "Игрок", "score": best, "me": tid == telegram_id} for tid, name, best in top],
-            "best": mine[0] if mine else None, "rank": rank}
-
-
-# --- Магазин скинов игры «Блоки»: очки за все партии копятся на счёте, скины покупаются раз и навсегда ---
-
-BLOCKS_SKINS = {"classic": 0, "neon": 10000, "pixel": 20000, "candy": 35000, "wood": 50000, "gold": 75000,
-                "custom": 250000}
-
-
-def _wallet_execute(conn, query, params):
-    """Запрос к кошельку в обеих базах (в тексте «?»); возвращает число изменённых строк."""
-    if PG_DSN:
-        with pg_cursor() as cur:
-            cur.execute(query.replace("?", "%s"), params)
-            return cur.rowcount
-    with conn.lock:
-        changed = conn.execute(query, params).rowcount
-        conn.commit()
-    return changed
-
-
-def add_blocks_points(conn, telegram_id, points):
-    """Очки партии зачисляются на счёт игрока (одним запросом вместе с созданием кошелька)."""
-    if points <= 0:
-        return
-    now = now_local().strftime("%Y-%m-%dT%H:%M:%S")
-    _wallet_execute(conn, "INSERT INTO blocks_wallet (telegram_id, earned, spent, skins, updated_at) "
-                          "VALUES (?, ?, 0, '', ?) ON CONFLICT (telegram_id) DO UPDATE SET "
-                          "earned = blocks_wallet.earned + excluded.earned, updated_at = excluded.updated_at",
-                    (telegram_id, points, now))
-
-
-def blocks_wallet(conn, telegram_id):
-    """{"balance": очки на счёте, "owned": [купленные скины]}; бесплатная «Классика» есть у всех."""
-    query = "SELECT earned, spent, skins FROM blocks_wallet WHERE telegram_id = ?"
-    if PG_DSN:
-        with pg_cursor() as cur:
-            cur.execute(query.replace("?", "%s"), (telegram_id,))
-            row = cur.fetchone()
-    else:
-        row = conn.execute(query, (telegram_id,)).fetchone()
-    earned, spent, skins = row or (0, 0, "")
-    owned = ["classic"] + [skin for skin in (skins or "").split(",") if skin in BLOCKS_SKINS and skin != "classic"]
-    return {"balance": earned - spent, "owned": owned}
-
-
-def buy_blocks_skin(conn, telegram_id, skin):
-    """Покупка скина: списание и добавление в список одним запросом, только если очков хватает и скина ещё нет.
-    True - куплен (или уже был), False - не хватает очков."""
-    price = BLOCKS_SKINS[skin]
-    if skin in blocks_wallet(conn, telegram_id)["owned"]:
-        return True
-    now = now_local().strftime("%Y-%m-%dT%H:%M:%S")
-    changed = _wallet_execute(
-        conn, "UPDATE blocks_wallet SET spent = spent + ?, skins = skins || ?, updated_at = ? "
-              "WHERE telegram_id = ? AND earned - spent >= ? AND (',' || skins || ',') NOT LIKE ?",
-        (price, "," + skin, now, telegram_id, price, f"%,{skin},%"))
-    return changed > 0
-

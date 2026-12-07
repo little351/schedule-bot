@@ -32,8 +32,26 @@ def test_miniapp_is_sent_compressed_and_unchanged(tmp_path):
     assert r.status_code == 200 and r.headers["content-encoding"] == "gzip"
     assert r.num_bytes_downloaded < len(original) / 2  # по сети ушло сжатое
     assert r.content == original  # клиент сам распаковывает: страница та же самая
-    js = client.get("/tetris.js?v=11", headers={"Accept-Encoding": "gzip"})
-    assert js.headers["content-encoding"] == "gzip"
+
+
+def test_blocks_game_is_removed_but_its_data_stays(tmp_path):
+    """Игру «Блоки» убрали: в мини-аппе нет карточки и скрипта, адреса игры и магазина отвечают ошибкой (404/405),
+    а таблицы рекордов и кошельков остаются в базе и в резервной копии."""
+    from database import BACKUP_TABLES
+    from test_notes import init_data
+    conn = init_db(str(tmp_path / "s.db"))
+    client = TestClient(make_app(conn))
+    page = client.get("/").text
+    assert "paneGame" not in page and "tetris.js" not in page and "openGame" not in page
+    assert client.get("/tetris.js").status_code == 404
+    headers = {"X-Init-Data": init_data(1)}
+    assert client.post("/api/game/score?game=tetris", json={"score": 10}, headers=headers).status_code in (404, 405)
+    assert client.get("/api/game/top?game=tetris", headers=headers).status_code == 404
+    assert client.get("/api/blocks/shop", headers=headers).status_code == 404
+    assert client.post("/api/blocks/buy", json={"skin": "neon"}, headers=headers).status_code in (404, 405)
+    for table in ("game_scores", "tetris_scores", "tetris_hard_scores", "blocks_wallet"):
+        assert table in BACKUP_TABLES
+        conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()  # таблица есть
 
 
 def test_no_compression_without_accept_encoding(tmp_path):

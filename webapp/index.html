@@ -870,9 +870,6 @@
     <button class="menu-card" data-screen="paneRandom">
       <span class="menu-icon purple">🎲</span><span class="menu-title">Рандомайзер</span><span class="menu-arrow">›</span>
     </button>
-    <button class="menu-card" data-screen="paneGame">
-      <span class="menu-icon blue">🧱</span><span class="menu-title">Игра «Блоки»</span><span class="menu-arrow">›</span>
-    </button>
     <button class="menu-card" data-screen="paneSanta" id="santaMenu" hidden>
       <span class="menu-icon red">🎅</span><span class="menu-title">Тайный Санта</span><span class="menu-arrow">›</span>
     </button>
@@ -961,11 +958,6 @@
   <div id="paneSanta" class="other-screen" style="display:none;">
     <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Тайный Санта</h1></div>
     <div id="santaRoot"><div class="notes-empty">Загрузка...</div></div>
-  </div>
-
-  <div id="paneGame" class="other-screen" style="display:none;">
-    <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Игра «Блоки»</h1></div>
-    <div id="gameRoot"></div>
   </div>
 </div>
 
@@ -1472,13 +1464,12 @@ function showOther(id) {
 for (const card of document.querySelectorAll(".menu-card[data-screen]")) {
   card.addEventListener("click", () => {
     const statName = { paneGroup: "group", paneNotes: "notes", paneTeachers: "teachers", paneRandom: "random",
-                       paneGame: "game", paneMap: "map" }[card.dataset.screen];
+                       paneMap: "map" }[card.dataset.screen];
     if (statName) track("other." + statName);
     if (card.dataset.screen === "paneTeachers") teacherSearchCounted = false;
     showOther(card.dataset.screen);
     if (card.dataset.screen === "paneNotes" && !notesLoaded) loadNotes();
     if (card.dataset.screen === "paneTeachers" && !teachersLoaded) loadTeachers();
-    if (card.dataset.screen === "paneGame") openGame();
     if (card.dataset.screen === "paneSanta") loadSanta();
   });
 }
@@ -1491,20 +1482,6 @@ for (const back of document.querySelectorAll(".back-btn:not(.about-back)")) {
     showOther(back.dataset.back || null);
     if (back.dataset.back === "paneTeachers") window.scrollTo(0, teachersScroll);
   });
-}
-
-// --- Игра «Блоки»: код в tetris.js грузится только при первом открытии карточки ---
-let gameScript = null;
-function openGame() {
-  const root = document.getElementById("gameRoot");
-  if (window.TetrisGame) return window.TetrisGame.open(root);
-  if (gameScript) return;
-  root.textContent = "Загружаю игру...";
-  gameScript = document.createElement("script");
-  gameScript.src = "tetris.js?v=11";
-  gameScript.onload = () => { root.textContent = ""; window.TetrisGame.open(root); };
-  gameScript.onerror = () => { gameScript.remove(); gameScript = null; root.textContent = "Не удалось загрузить игру, попробуй ещё раз."; };
-  document.head.appendChild(gameScript);
 }
 
 // --- Карта вуза: бот присылает схему в чат, мини-апп закрывается ---
