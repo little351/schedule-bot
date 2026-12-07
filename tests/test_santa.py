@@ -369,3 +369,59 @@ def test_old_database_gets_username_column(tmp_path):
     raw.close()
     conn = init_db(path)
     assert "username" in {row[1] for row in conn.execute("PRAGMA table_info(santa_members)")}
+
+
+def test_ring_changes_after_draw_are_saved_at_once(env):
+    """Вступление, выход и удаление после жеребьёвки сразу в базе: перезапуск сервера (даже аварийный, без пачки)
+    не возвращает старый круг, о котором люди уже получили сообщения."""
+    key = start_game(env, players=4)
+    env.post(1, "/draw")
+    assert env.post(5, "/join", name="Опоздавший").status_code == 200
+    restarted = init_db(env.path)
+    santa.load(restarted)
+    assert ring_of(restarted, key) == ring_of(env.conn, key) and 5 in ring_of(restarted, key)
+
+    assert env.post(2, "/leave").status_code == 200
+    seq = santa._state(env.conn).members[key][3]["seq"]
+    assert env.post(1, "/remove", member=seq).status_code == 200
+    restarted = init_db(env.path)
+    santa.load(restarted)
+    ring = ring_of(restarted, key)
+    assert ring == ring_of(env.conn, key) and set(ring) == {1, 4, 5}
+    assert_single_ring(ring)
+
+
+def test_ring_change_rolls_back_when_database_is_down(env, monkeypatch):
+    """База не записала смену круга: круг в памяти прежний, сообщения не уходят, человек видит «позже»."""
+    key = start_game(env, players=4)
+    env.post(1, "/draw")
+    env.wait_sent(4)
+    before, sent = ring_of(env.conn, key), len(env.sent)
+
+    def broken(*args):
+        raise RuntimeError("Neon недоступен")
+    monkeypatch.setattr(santa, "_write", broken)
+    assert env.post(5, "/join", name="Опоздавший").status_code == 503
+    assert env.post(2, "/leave").status_code == 503
+    assert ring_of(env.conn, key) == before
+    time.sleep(0.1)
+    assert len(env.sent) == sent  # никому не написали о подопечном, которого нет
+
+
+def test_daily_reminder_is_retried_when_database_is_down(env, monkeypatch):
+    """Напоминание, отметка о котором не записалась, не теряется: при следующем запуске оно уходит."""
+    key = start_game(env, players=3)
+    env.post(1, "/draw")
+    exchange = santa._state(env.conn).games[key]["exchange_date"]
+    day_before = santa.date.fromisoformat(exchange) - timedelta(days=1)
+    real_write = santa._write
+
+    def broken(*args):
+        raise RuntimeError("Neon недоступен")
+    monkeypatch.setattr(santa, "_write", broken)
+    assert santa.daily(env.conn, today=day_before) == []
+    after = santa.date.fromisoformat(exchange) + timedelta(days=santa.CLOSE_AFTER_DAYS + 1)
+    assert santa.daily(env.conn, today=after) == [] and key in santa._state(env.conn).games  # закрытие тоже подождёт
+    monkeypatch.setattr(santa, "_write", real_write)
+    assert sorted(chat for chat, _ in santa.daily(env.conn, today=day_before)) == [1, 2, 3]
+    assert santa.daily(env.conn, today=day_before) == []

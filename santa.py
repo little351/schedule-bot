@@ -226,6 +226,18 @@ def _write_now(conn, state, key):
     state.dirty_members -= {(key, m["telegram_id"]) for m in members}
 
 
+def _save_ring_now(conn, state, key, old_members):
+    """После жеребьёвки любая смена круга (вступил, вышел, удалён) пишется в базу сразу: люди тут же получают
+    сообщение «теперь ты даришь …», и перезапуск сервера не должен вернуть старый круг. Не записалось -
+    круг в памяти откатывается, сообщения не уходят, человек видит «попробуй позже» (вызывается под state.lock)."""
+    try:
+        _write_now(conn, state, key)
+    except Exception:
+        logger.exception("смена круга «Тайного Санты» не записалась в базу, откатываю")
+        state.members[key] = old_members
+        raise SantaUnavailable()
+
+
 # --- правила ---
 
 def _clean(text, limit):
@@ -444,6 +456,7 @@ def join(conn, telegram_id, group, name, username=None):
             "seq": max((m["seq"] or 0 for m in members.values()), default=0) + 1}
         member = dict(member, name=name, active=1, target_id=None, updated_at=now, username=_clean_username(username))
         changed = [telegram_id]
+        old_members = dict(members)
         if game["status"] == "drawn":
             # встраиваем в круг: случайный дарящий теперь дарит новичку, а новичок - его прежнему подопечному
             givers = [tid for tid, m in _active(state, key).items() if m["target_id"]]
@@ -457,14 +470,17 @@ def join(conn, telegram_id, group, name, username=None):
             notices.append((telegram_id, f"🎅 Ты в игре! Ты даришь: {_who(members[target])}. {_terms(game)}"))
         members[telegram_id] = member
         _dirty(state, key, *changed)
+        if game["status"] == "drawn":
+            _save_ring_now(conn, state, key, old_members)
     return notices
 
 
-def _drop(state, game, telegram_id, now):
+def _drop(conn, state, game, telegram_id, now):
     """Убирает участника; после жеребьёвки его дарящий получает его подопечного. Возвращает уведомления."""
     key = game["game_key"]
     members = state.members[key]
     member = members[telegram_id]
+    old_members = dict(members)
     notices = []
     changed = [telegram_id]
     if game["status"] == "drawn":
@@ -479,6 +495,8 @@ def _drop(state, game, telegram_id, now):
                                    f"Теперь ты даришь: {_who(members[new_target])}."))
     members[telegram_id] = dict(member, active=0, target_id=None, updated_at=now)
     _dirty(state, key, *changed)
+    if game["status"] == "drawn":
+        _save_ring_now(conn, state, key, old_members)
     return notices
 
 
@@ -497,7 +515,7 @@ def leave(conn, telegram_id, group):
             del state.games[key]
             state.members.pop(key, None)
             return []
-        return _drop(state, game, telegram_id, _now())
+        return _drop(conn, state, game, telegram_id, _now())
 
 
 def remove(conn, telegram_id, group, member_seq):
@@ -507,7 +525,7 @@ def remove(conn, telegram_id, group, member_seq):
         tid, member = _member_by_seq(state, game["game_key"], member_seq)
         if tid == telegram_id:
             raise SantaError("self", "Себя удалить нельзя: можно выйти из игры, передав роль организатора.")
-        notices = _drop(state, game, tid, _now())
+        notices = _drop(conn, state, game, tid, _now())
     return [(tid, f"Организатор убрал тебя из Тайного Санты группы {_group_label(game)}.")] + notices
 
 
@@ -601,7 +619,12 @@ def daily(conn, today=None):
         for key, game in list(state.games.items()):
             if _expired(game, today):
                 state.games[key] = dict(game, status="closed")
-                _write_now(conn, state, key)
+                try:
+                    _write_now(conn, state, key)
+                except Exception:  # закроется при следующем запуске, остальные игры это не задерживает
+                    logger.exception("игра «Тайного Санты» %s не закрылась в базе", key)
+                    state.games[key] = game
+                    continue
                 del state.games[key]
                 state.members.pop(key, None)
                 continue
@@ -609,13 +632,20 @@ def daily(conn, today=None):
                 continue
             if game["exchange_date"] != (today + timedelta(days=1)).isoformat():
                 continue
+            state.games[key] = dict(game, reminded=game["exchange_date"])
+            try:
+                _write_now(conn, state, key)
+            except Exception:
+                # отметка «напомнили» не записалась: не напоминаем сейчас, а повторим при следующем запуске,
+                # иначе после перезапуска напоминание ушло бы второй раз (или пропало вместе с остальными)
+                logger.exception("напоминание «Тайного Санты» %s не записалось в базу, повторю", key)
+                state.games[key] = game
+                continue
             active = _active(state, key)
             for tid, m in active.items():
                 target = active.get(m["target_id"])
                 if target:
                     notices.append((tid, f"🎅 Завтра обмен подарками Тайного Санты! Ты даришь: {_who(target)}."))
-            state.games[key] = dict(game, reminded=game["exchange_date"])
-            _write_now(conn, state, key)
     return notices
 
 
