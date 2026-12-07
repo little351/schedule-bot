@@ -31,6 +31,26 @@ def test_date_without_year_is_the_nearest_one(monkeypatch):
     assert bot.parse_input_date("зз") is None
 
 
+def test_date_without_year_leap_day_and_no_strptime_warning(monkeypatch):
+    """29.02 без года раньше не разбиралась (strptime без года берёт 1900), а Python 3.13 предупреждал,
+    что в 3.15 такой разбор изменится: теперь год подставляется явно и предупреждений нет."""
+    import warnings
+    from datetime import datetime
+    os.environ.setdefault("BOT_TOKEN", "123:abc")
+    import bot
+    monkeypatch.setattr(bot, "now_local", lambda: datetime(2028, 2, 20, 12, 0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert bot.parse_input_date("29.02") == datetime(2028, 2, 29)
+        assert bot.parse_input_date("5.10") == datetime(2027, 10, 5)
+        assert bot.parse_input_date("05.10.26") == datetime(2026, 10, 5)
+        assert bot.parse_input_date(" 05.10.2026 ") == datetime(2026, 10, 5)
+    monkeypatch.setattr(bot, "now_local", lambda: datetime(2027, 2, 20, 12, 0))
+    assert bot.parse_input_date("29.02") == datetime(2028, 2, 29)  # ближайший високосный
+    for bad in ("31.04", "32.01", "05.13", "29.02.2027", "5", "05.10.2026x", "05/10"):
+        assert bot.parse_input_date(bad) is None
+
+
 def test_edited_messages_are_ignored(monkeypatch):
     """Правка отправленной команды или номера группы не запускает обработчик повторно (раньше он падал)."""
     from telegram import Chat, Message, MessageEntity, Update, User
