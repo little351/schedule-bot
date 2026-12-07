@@ -15,9 +15,10 @@ from pydantic import BaseModel
 from database import (
     DAYS_ORDER, PRACTICE_SLOT, TIME_SLOTS, WEEKDAY_MAP, GroupRef, get_catalog, get_day_lessons,
     get_groups, get_relative_week_sheet, get_user_group, get_week_schedule_grid, set_user_group,
-    db_session, touch_user, NOTES_LIMIT, add_note, count_notes, delete_note, get_group_subjects, list_notes, update_note,
+    touch_user, NOTES_LIMIT, add_note, count_notes, delete_note, get_group_subjects, list_notes, update_note,
     GAME_TABLES, game_leaderboard, save_game_score, BLOCKS_SKINS, add_blocks_points, blocks_wallet, buy_blocks_skin,
 )
+from database import db_session
 from formatting import trim_trailing_empty
 import lms_sync
 import santa
