@@ -40,8 +40,25 @@ def add_common_middleware(app: FastAPI):
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
+_teachers_cache = {}  # путь -> (время изменения файла, кафедры): 111 КБ JSON не разбираются на каждое открытие
+
+
 def load_teachers(path=TEACHERS_FILE):
-    """Кафедры и преподаватели из data/teachers.json; нет файла или он испорчен - пустой список."""
+    """Кафедры и преподаватели из data/teachers.json; нет файла или он испорчен - пустой список.
+    Разобранный файл держится в памяти, пока он не поменялся на диске."""
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return []
+    cached = _teachers_cache.get(path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    departments = _read_teachers(path)
+    _teachers_cache[path] = (mtime, departments)
+    return departments
+
+
+def _read_teachers(path):
     try:
         with open(path, encoding="utf-8") as f:
             departments = json.load(f).get("departments", [])
@@ -93,9 +110,7 @@ class SantaPlain(BaseModel):
 
 
 class VisitBody(BaseModel):
-    init_data: str
-    src: Optional[str] = None  # откуда открыли мини-апп (метка ?src= в адресе кнопки)
-    platform: Optional[str] = None  # Telegram.WebApp.platform
+    init_data: str  # старые копии мини-аппа шлют ещё src и platform: лишние поля просто не читаются
 
 
 class NoteBody(BaseModel):

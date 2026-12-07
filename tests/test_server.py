@@ -90,3 +90,23 @@ def test_lessons_index_is_used_and_results_unchanged(tmp_path):
     sheet, lessons = get_day_lessons(conn, GroupRef("49.03.04", 1, "1 группа"), datetime(2026, 11, 11))
     assert sheet == "11.11" and [l["subject"] for l in lessons] == ["Предмет 1 группа"]
     init_db(str(tmp_path / "s.db"))  # повторный старт на той же базе не падает
+
+
+def test_stats_leftovers_are_gone_but_old_clients_still_work(tmp_path, monkeypatch):
+    """Статистики нет: мини-апп не вызывает track() и не шлёт src/platform; старые копии, которые их шлют,
+    по-прежнему получают ответ."""
+    import routes
+    from test_notes import init_data
+    client = TestClient(make_app(init_db(str(tmp_path / "s.db"))))
+    page = client.get("/").text
+    assert "track(" not in page and "platform:" not in page
+    old = {"init_data": init_data(1), "src": "menu", "platform": "ios"}
+    assert client.post("/api/visit", json=old).json() == {"ok": True}
+    assert client.post("/api/track", json={"events": {"tab.other": 1}}).json() == {"ok": True}
+    # список преподавателей разбирается один раз, пока файл не поменялся
+    reads = []
+    real = routes._read_teachers
+    monkeypatch.setattr(routes, "_read_teachers", lambda p: reads.append(p) or real(p))
+    routes._teachers_cache.clear()
+    first = client.get("/api/teachers").json()
+    assert client.get("/api/teachers").json() == first and len(reads) == 1 and first["departments"]
