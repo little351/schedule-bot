@@ -260,7 +260,7 @@ async def on_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if group not in get_groups(conn):
             await query.edit_message_text("Такой группы нет в расписании. Попробуй /group ещё раз.")
             return
-        set_user_group(conn, query.from_user.id, group)
+        await asyncio.to_thread(set_user_group, conn, query.from_user.id, group)
         await query.edit_message_text(DONE_TEXT.format(title=group.title), reply_markup=actions_markup())
         return
 
@@ -371,12 +371,12 @@ def format_users_messages(rows):
 async def backfill_profiles(bot):
     """Старые записи (созданные до учёта пользователей) не знают ни имени, ни username.
     Telegram отдаёт их по ID тем, кто когда-либо писал боту, поэтому дозаполняем пачками."""
-    for telegram_id in users_without_profile(conn, limit=50):
+    for telegram_id in await asyncio.to_thread(users_without_profile, conn, 50):
         try:
             chat = await bot.get_chat(telegram_id)
         except Exception:
             continue  # пользователь заблокировал бота или удалил аккаунт
-        set_user_profile(conn, telegram_id, chat.username, chat.full_name or chat.first_name)
+        await asyncio.to_thread(set_user_profile, conn, telegram_id, chat.username, chat.full_name or chat.first_name)
 
 
 def format_users_csv(rows):
@@ -456,13 +456,13 @@ def parse_backup(content):
 
 
 async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    name, data, caption = make_backup(conn)
+    name, data, caption = await asyncio.to_thread(make_backup, conn)
     await update.message.reply_document(document=io.BytesIO(data), filename=name, caption=caption)
 
 
 async def users_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await backfill_profiles(context.bot)
-    rows = list_users(conn)
+    rows = await asyncio.to_thread(list_users, conn)
     await update.message.reply_text(f"Хранилище пользователей: {storage_name()}")
     for text in format_users_messages(rows):
         await update.message.reply_text(text)
@@ -629,11 +629,11 @@ async def mark_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                                 "после /mark add (можно несколько через пробел).")
                 return
             pages += added
-            set_sync_state(conn, MARK_PAGES_KEY, json.dumps(pages))
+            await asyncio.to_thread(set_sync_state, conn, MARK_PAGES_KEY, json.dumps(pages))
         elif action == "del":
             numbers = {int(a) for a in args[1:] if a.isdigit()}
             pages = [p for i, p in enumerate(pages, 1) if i not in numbers]
-            set_sync_state(conn, MARK_PAGES_KEY, json.dumps(pages))
+            await asyncio.to_thread(set_sync_state, conn, MARK_PAGES_KEY, json.dumps(pages))
         lines = [f"{i}. {lms_sync.load_sources(SCHEDULE_DIR).get('base_url', 'https://lms.sportedu.ru')}{p}"
                  for i, p in enumerate(pages, 1)]
         await update.message.reply_text("Страницы отметки:\n" + "\n".join(lines) if lines else
@@ -755,7 +755,7 @@ async def run_lms_sync(list_only=False):
             logger.exception("после подгрузки не удалось перечитать расписание")
             report.problem("файлы сохранены, но расписание не перечиталось, перезапустите сервис")
     if lms_sync.missing_settings(lms_sync.load_sources(SCHEDULE_DIR)) == []:
-        lms_sync.record_run(conn, report, SCHEDULE_DIR)
+        await asyncio.to_thread(lms_sync.record_run, conn, report, SCHEDULE_DIR)
     return report
 
 
@@ -778,7 +778,7 @@ async def sync_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             report = await run_lms_sync(list_only=list_only)
             text = report.text() or "Нечего сообщить."
             if not list_only:
-                text += "\n\n" + lms_sync.source_summary(conn)
+                text += "\n\n" + await asyncio.to_thread(lms_sync.source_summary, conn)
         except Exception as e:
             logger.exception("/sync: ошибка")
             text = lms_sync.scrub(f"Подгрузка упала с ошибкой {type(e).__name__}. Бот работает на запасных источниках.")
@@ -823,7 +823,7 @@ async def _alert_owner(bot, key, text):
     last = _utc(get_sync_state(conn, "alert_" + key))
     if last and now - last < timedelta(hours=ALERT_REPEAT_HOURS):
         return
-    set_sync_state(conn, "alert_" + key, now.isoformat(timespec="seconds"))
+    await asyncio.to_thread(set_sync_state, conn, "alert_" + key, now.isoformat(timespec="seconds"))
     for part in _chunks(lms_sync.scrub(text)):
         await bot.send_message(chat_id=int(OWNER_ID), text=part)
 
@@ -836,10 +836,10 @@ async def backup_if_due(bot):
     last = _utc(get_sync_state(conn, "backup_sent_at"))
     if last and datetime.now(timezone.utc) - last < timedelta(days=BACKUP_INTERVAL_DAYS):
         return
-    name, data, caption = make_backup(conn)
+    name, data, caption = await asyncio.to_thread(make_backup, conn)
     await bot.send_document(chat_id=int(OWNER_ID), document=io.BytesIO(data), filename=name,
                             caption="Еженедельная " + caption[0].lower() + caption[1:])
-    set_sync_state(conn, "backup_sent_at", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    await asyncio.to_thread(set_sync_state, conn, "backup_sent_at", datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
 
 def sync_ready():
@@ -864,7 +864,7 @@ async def lms_if_due(bot):
                            f"Плановая подгрузка расписания, начатая {lms_sync._moscow_time(started.isoformat())}, "
                            "не дошла до конца: скорее всего, сервер перезапустился посередине или ему не хватило памяти. "
                            "Запускаю ещё раз. Подробности в Render → Events и Logs.")
-    set_sync_state(conn, "lms_started_at", now.isoformat(timespec="seconds"))
+    await asyncio.to_thread(set_sync_state, conn, "lms_started_at", now.isoformat(timespec="seconds"))
     report = await run_lms_sync()
     if report.problems and OWNER_ID.isdigit():
         signature = report.signature()
@@ -872,12 +872,12 @@ async def lms_if_due(bot):
         last_at = get_sync_state(conn, "notified_at")
         stale = not last_at or (lms_sync._now() - datetime.fromisoformat(last_at)).days >= LMS_FAIL_REPEAT_DAYS
         if signature != last or stale:
-            set_sync_state(conn, "notified_signature", signature)
-            set_sync_state(conn, "notified_at", lms_sync._now().isoformat(timespec="seconds"))
+            await asyncio.to_thread(set_sync_state, conn, "notified_signature", signature)
+            await asyncio.to_thread(set_sync_state, conn, "notified_at", lms_sync._now().isoformat(timespec="seconds"))
             for part in _chunks("Подгрузка расписания с сайта: есть проблемы.\n\n" + report.text()):
                 await bot.send_message(chat_id=int(OWNER_ID), text=part)
     elif not report.problems:
-        set_sync_state(conn, "notified_signature", "")
+        await asyncio.to_thread(set_sync_state, conn, "notified_signature", "")
 
 
 async def warn_if_stale(bot):
@@ -1068,7 +1068,7 @@ async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(text) > BROADCAST_MAX_LEN:
         await update.message.reply_text(f"Слишком длинно: {len(text)} символов, максимум {BROADCAST_MAX_LEN}.")
         return
-    recipients = [row[0] for row in list_users(conn)]
+    recipients = [row[0] for row in await asyncio.to_thread(list_users, conn)]
     token = secrets.token_hex(4)
     context.bot_data["broadcast"] = {"token": token, "text": text, "recipients": recipients}
     await update.message.reply_text(f"Предпросмотр. Так увидят пользователи:\n\n{text}")
@@ -1111,7 +1111,7 @@ async def broadcast_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # ссылка-приглашение t.me/<бот>?start=santa: сразу кнопка на экран «Тайного Санты»
     if context.args and context.args[0] == "santa":
-        if get_user_group(conn, update.effective_user.id):
+        if await asyncio.to_thread(get_user_group, conn, update.effective_user.id):
             await update.message.reply_text("🎅 Тайный Санта твоей группы - по кнопке ниже.",
                                             reply_markup=santa_markup())
             return
@@ -1148,7 +1148,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if _is_owner(update):
         restored = parse_users_backup(text)
         if restored:
-            added = restore_users(conn, restored)
+            added = await asyncio.to_thread(restore_users, conn, restored)
             await update.message.reply_text(
                 f"Восстановление: в сообщении {len(restored)} пользователей, добавлено новых {added} "
                 f"(уже существующих не трогал).")
@@ -1157,13 +1157,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     matches = find_groups(conn, text)
     if len(matches) > 1:
         # номер может совпадать на разных направлениях и курсах: сначала смотрим на текущий выбор
-        current = get_user_group(conn, telegram_id)
+        current = await asyncio.to_thread(get_user_group, conn, telegram_id)
         if current:
             same = [g for g in matches if (g.program, g.course) == (current.program, current.course)]
             matches = same or matches
 
     if len(matches) == 1:
-        set_user_group(conn, telegram_id, matches[0])
+        await asyncio.to_thread(set_user_group, conn, telegram_id, matches[0])
         await update.message.reply_text(DONE_TEXT.format(title=matches[0].title), reply_markup=actions_markup())
     elif matches:
         await update.message.reply_text(
@@ -1217,7 +1217,7 @@ def open_app_markup(update):
 
 async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = update.effective_user.id
-    group = get_user_group(conn, telegram_id)
+    group = await asyncio.to_thread(get_user_group, conn, telegram_id)
     if not group:
         await update.message.reply_text(NO_GROUP_MSG)
         return
@@ -1227,7 +1227,7 @@ async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def nweek(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = update.effective_user.id
-    group = get_user_group(conn, telegram_id)
+    group = await asyncio.to_thread(get_user_group, conn, telegram_id)
     if not group:
         await update.message.reply_text(NO_GROUP_MSG)
         return
@@ -1259,7 +1259,7 @@ def parse_input_date(text):
 
 async def weekdate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = update.effective_user.id
-    group = get_user_group(conn, telegram_id)
+    group = await asyncio.to_thread(get_user_group, conn, telegram_id)
     if not group:
         await update.message.reply_text(NO_GROUP_MSG)
         return
@@ -1301,7 +1301,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if data is None:
             await update.message.reply_text("Это не резервная копия бота.")
             return
-        added = import_backup(conn, data)
+        added = await asyncio.to_thread(import_backup, conn, data)
         await update.message.reply_text(
             "Восстановление из копии, добавлено новых: "
             + ", ".join(f"{BACKUP_TITLES[t]} {n}" for t, n in added.items()) + " (уже существующих не трогал).")
@@ -1314,7 +1314,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not restored:
             await update.message.reply_text("Не нашёл в файле пользователей.")
             return
-        added = restore_users(conn, restored)
+        added = await asyncio.to_thread(restore_users, conn, restored)
         await update.message.reply_text(
             f"Восстановление: в файле {len(restored)} пользователей, добавлено новых {added}.")
         return
