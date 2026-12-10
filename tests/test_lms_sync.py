@@ -194,6 +194,32 @@ def test_timeout_names_the_request_and_retries_once(env):
     assert calls == ["/login/index.php", "/login/index.php"]
 
 
+def test_dropped_connection_is_retried_once(env):
+    """Сайт оборвал соединение на скачивании файла (RemoteProtocolError): повтор, файл подгружается."""
+    dropped = []
+
+    class Drops(FakeMoodle):
+        def __call__(self, request):
+            if request.url.path == "/mod/resource/view.php" and not dropped:
+                dropped.append(request.url.params["id"])
+                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            return super().__call__(request)
+
+    report = run(env, Drops())
+    assert dropped and not report.problems and report.changed
+
+
+def test_dropped_connection_twice_is_reported(env):
+    calls = []
+
+    def drops(request):
+        calls.append(request.url.path)
+        raise httpx.RemoteProtocolError("Server disconnected")
+    report = asyncio.run(run_sync(env[1], env[0], client_factory=factory(drops)))
+    assert "не удалось связаться" in report.text() and "RemoteProtocolError" in report.text()
+    assert calls == ["/login/index.php", "/login/index.php"]
+
+
 def test_not_configured_is_explained_not_failed(env, monkeypatch):
     monkeypatch.delenv("LMS_PASSWORD")
     report = run(env, FakeMoodle())

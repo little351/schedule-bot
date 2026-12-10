@@ -205,6 +205,14 @@ class MoodleClient:
                 raise SyncError(f"сайт не ответил на запрос {where} ({type(e).__name__}, дважды по {request_timeout():.0f} с)"
                                 if method == "GET" else
                                 f"сайт не ответил на запрос {where} ({type(e).__name__})") from None
+            except httpx.TransportError as e:
+                # сайт оборвал соединение (RemoteProtocolError, ReadError, ConnectError): обычно это закрытое им
+                # повторно используемое соединение или короткий сбой, второй запрос проходит
+                if attempt == 1 and method == "GET":
+                    if self._pause:
+                        self._sleep(self._pause)
+                    continue
+                raise SyncError(f"не удалось связаться с сайтом на запросе {where} ({type(e).__name__})") from None
             except httpx.HTTPError as e:
                 raise SyncError(f"не удалось связаться с сайтом на запросе {where} ({type(e).__name__})") from None
 
