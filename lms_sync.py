@@ -584,7 +584,8 @@ async def run_sync(conn, schedule_dir, list_only=False, client_factory=None):
         report.problem("ни одного подходящего файла не нашлось: проверьте include/exclude и ссылки в настройках. Бот работает на запасных источниках.")
 
     min_ratio = float(sources.get("min_ratio", DEFAULT_MIN_RATIO))
-    stored = {item["key"]: item for item in list_synced_files(conn)}
+    # запросы к базе - в отдельном потоке: пока Neon просыпается, бот отвечает остальным
+    stored = {item["key"]: item for item in await asyncio.to_thread(list_synced_files, conn)}
     on_pages = {file_name.lower() for _, file_name, _, _ in downloads}
     disk_counts = None
     for name, file_name, content, level in downloads:
@@ -594,14 +595,14 @@ async def run_sync(conn, schedule_dir, list_only=False, client_factory=None):
         except Exception as e:
             logger.error("подгрузка: файл %s: %s", file_name, scrub(f"{type(e).__name__}: {e}"))
             report.problem(f"{file_name}: не удалось обработать ({type(e).__name__}), осталась прошлая версия или запасной источник")
-    stored_now = {item["key"] for item in list_synced_files(conn)}
+    stored_now = {item["key"] for item in await asyncio.to_thread(list_synced_files, conn)}
     seen = {file_name.lower() for _, file_name, _, _ in downloads} & stored_now
     if seen:
         previous = active_keys(conn)
         if errors and previous:
             seen |= previous  # часть страниц не открылась: прежние файлы не выбрасываем
         if previous != seen:
-            set_sync_state(conn, "active_keys", json.dumps(sorted(seen), ensure_ascii=False))
+            await asyncio.to_thread(set_sync_state, conn, "active_keys", json.dumps(sorted(seen), ensure_ascii=False))
             report.changed = True
     gc.collect()
     report.info(f"Память после обработки: {memory_mb() or '?'} МБ")
@@ -658,7 +659,7 @@ async def _process(conn, schedule_dir, report, stored, name, file_name, content,
 
     new_counts = count_groups(records)
     if previous:
-        baseline, require_all = _previous_counts(conn, schedule_dir, previous), True
+        baseline, require_all = await asyncio.to_thread(_previous_counts, conn, schedule_dir, previous), True
     else:
         # первого скачивания этого файла в базе ещё нет: сравниваем с тем, что бот показывает сейчас
         if disk_counts is None:
@@ -669,15 +670,15 @@ async def _process(conn, schedule_dir, report, stored, name, file_name, content,
         report.problem(f"{file_name}: не принят, {reason}. Осталась прошлая версия или запасной источник")
         return disk_counts
 
-    save_synced_file(conn, key, file_name, content, sha, _now().isoformat(timespec="seconds"),
-                     json.dumps(new_counts, ensure_ascii=False), len(records))
-    set_synced_parsed(conn, key, encode_records(records), parsed_version(schedule_dir))
+    await asyncio.to_thread(save_synced_file, conn, key, file_name, content, sha, _now().isoformat(timespec="seconds"),
+                            json.dumps(new_counts, ensure_ascii=False), len(records))
+    await asyncio.to_thread(set_synced_parsed, conn, key, encode_records(records), parsed_version(schedule_dir))
     superseded = []
     for other_key, item in stored.items():
         # старый файл целиком покрыт новым: историю не копим. Файл, который сейчас тоже лежит на страницах
         # (например, отдельное расписание ФОД для тех же групп), не трогаем: это не старая версия, а второй файл
         if other_key != key and other_key not in on_pages and set(json.loads(item["group_counts"])) <= set(new_counts):
-            delete_synced_file(conn, other_key)
+            await asyncio.to_thread(delete_synced_file, conn, other_key)
             superseded.append(item["file_name"])
     stored[key] = {"key": key, "file_name": file_name, "sha256": sha, "group_counts": json.dumps(new_counts)}
     for gone in superseded:
