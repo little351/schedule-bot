@@ -16,7 +16,6 @@ from database import (
     DAYS_ORDER, PRACTICE_SLOT, TIME_SLOTS, WEEKDAY_MAP, GroupRef, get_catalog, get_day_lessons,
     get_groups, get_relative_week_sheet, get_user_group, get_week_schedule_grid, set_user_group,
     touch_user, NOTES_LIMIT, add_note, count_notes, delete_note, get_group_subjects, list_notes, update_note,
-    GAME_TABLES, game_leaderboard, save_game_score, BLOCKS_SKINS, add_blocks_points, blocks_wallet, buy_blocks_skin,
 )
 from formatting import trim_trailing_empty
 import lms_sync
@@ -103,19 +102,6 @@ class NoteBody(BaseModel):
     subject: str = ""
     text: str = ""
     due_date: Optional[str] = None  # ГГГГ-ММ-ДД
-
-
-class GameScore(BaseModel):
-    score: int
-
-
-class SkinBuy(BaseModel):
-    skin: str
-
-
-# Потолок счёта партии. «Блоки» бесконечные и очки за линию растут, поэтому потолок высокий, а счёт выше него
-# не отклоняется, а срезается до потолка: честный долгий рекорд не должен пропадать целиком.
-GAME_SCORE_MAX = 100_000_000
 
 
 class NotePatch(BaseModel):
@@ -441,63 +427,8 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
     async def santa_draw(body: SantaPlain, x_init_data: str = Header(default="")):
         return await santa_action(santa_user(x_init_data, body.telegram_id), santa.draw)
 
-    def game_key(game):
-        if game not in GAME_TABLES:
-            raise HTTPException(status_code=400, detail="bad_game")
-        return game
-
-    # ?game=tetris - игра «Блоки» (tetris_hard - её сложный режим), без параметра - прежняя игра «Сессия» (у каждой игры своя таблица рекордов)
-    @router.get("/game/top")
-    def game_top(game: str = "session", x_init_data: str = Header(default="")):
-        game = game_key(game)
-        user = validate_init_data(x_init_data or "", bot_token, READ_MAX_AGE_SECONDS)
-        return game_leaderboard(conn, user["id"] if user else 0, game=game)
-
-    @router.post("/game/score")
-    def game_score(body: GameScore, game: str = "session", x_init_data: str = Header(default="")):
-        """Конец партии мини-игры: запоминаем рекорд и сразу отдаём таблицу лидеров (один запрос на партию)."""
-        game = game_key(game)
-        # подпись Telegram действует 7 дней, как у расписания: мини-апп с бесконечной игрой держат открытым подолгу,
-        # а неотправленный счёт игра повторяет при следующем открытии уже со свежей подписью
-        user = validate_init_data(x_init_data or "", bot_token, READ_MAX_AGE_SECONDS)
-        if not user:
-            raise HTTPException(status_code=403, detail="bad_init_data")
-        if body.score < 0:
-            raise HTTPException(status_code=400, detail="bad_score")
-        body.score = min(body.score, GAME_SCORE_MAX)
-        last = (user.get("last_name") or "").strip()
-        name = ((user.get("first_name") or "").strip() + (f" {last[0]}." if last else "")).strip()
-        if body.score > 0:
-            save_game_score(conn, user["id"], name[:20] or "Игрок", body.score, game=game)
-            if game in ("tetris", "tetris_hard"):
-                add_blocks_points(conn, user["id"], body.score)  # очки партии идут на счёт для магазина скинов
-        return game_leaderboard(conn, user["id"], game=game)
-
-    # --- Магазин скинов «Блоков». Владельцу бота (OWNER_ID) всё бесплатно ---
-    def shop_view(telegram_id):
-        wallet = blocks_wallet(conn, telegram_id)
-        owner = str(telegram_id) == os.environ.get("OWNER_ID", "").strip()
-        return {"balance": wallet["balance"], "owned": list(BLOCKS_SKINS) if owner else wallet["owned"],
-                "prices": BLOCKS_SKINS, "free": owner}
-
-    @router.get("/blocks/shop")
-    def blocks_shop(x_init_data: str = Header(default="")):
-        user = validate_init_data(x_init_data or "", bot_token, READ_MAX_AGE_SECONDS)
-        if not user:
-            raise HTTPException(status_code=403, detail="bad_init_data")
-        return shop_view(user["id"])
-
-    @router.post("/blocks/buy")
-    def blocks_buy(body: SkinBuy, x_init_data: str = Header(default="")):
-        user = validate_init_data(x_init_data or "", bot_token)
-        if not user:
-            raise HTTPException(status_code=403, detail="bad_init_data")
-        if body.skin not in BLOCKS_SKINS:
-            raise HTTPException(status_code=400, detail="bad_skin")
-        view = shop_view(user["id"])
-        if body.skin not in view["owned"]:
-            if not buy_blocks_skin(conn, user["id"], body.skin):
-                raise HTTPException(status_code=402, detail="not_enough_points")
-        return shop_view(user["id"])
+    # Игра «Блоки» и её магазин убраны (декабрь 2026): адресов /api/game/* и /api/blocks/* больше нет,
+    # старая копия мини-аппа получает 404, а неотправленный счёт просто остаётся у неё на телефоне.
+    # Таблицы рекордов и кошельков в базе не трогаются и по-прежнему входят в резервную копию.
 
     return router
