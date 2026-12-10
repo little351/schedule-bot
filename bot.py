@@ -1236,25 +1236,26 @@ async def nweek(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def parse_input_date(text):
-    text = text.strip()
-    formats = ["%d.%m.%Y", "%d.%m.%y", "%d.%m"]
-    for fmt in formats:
+    """Дата из «05.10», «05.10.26» или «05.10.2026». Без года - ближайшая к сегодняшнему дню такая дата:
+    в декабре «10.01» - это январь следующего года. Год всегда подставляется явно: strptime без года
+    берёт 1900 (29.02 не разбирается), а в Python 3.15 такой разбор меняется."""
+    m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?", text.strip())
+    if not m:
+        return None
+    day, month, year = int(m.group(1)), int(m.group(2)), m.group(3)
+    if year:
         try:
-            dt = datetime.strptime(text, fmt)
+            return datetime(int(year) + (2000 if len(year) == 2 else 0), month, day)
         except ValueError:
-            continue
-        if "%Y" not in fmt and "%y" not in fmt:
-            # без года - ближайшая к сегодняшнему дню такая дата: в декабре «10.01» - это январь следующего года
-            today = now_local()
-            candidates = []
-            for year in (today.year - 1, today.year, today.year + 1):
-                try:
-                    candidates.append(dt.replace(year=year))
-                except ValueError:
-                    pass  # 29.02 не в високосный год
-            dt = min(candidates, key=lambda d: abs(d - today), default=None)
-        return dt
-    return None
+            return None
+    today = now_local()
+    candidates = []
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            candidates.append(datetime(y, month, day))
+        except ValueError:
+            pass  # 29.02 не в високосный год, 31.04 и т.п.
+    return min(candidates, key=lambda d: abs(d - today), default=None)
 
 
 async def weekdate(update: Update, context: ContextTypes.DEFAULT_TYPE):
