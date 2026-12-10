@@ -421,10 +421,12 @@ def merged_records(conn, schedule_dir):
     records = disk_records(schedule_dir)
     override = {}
     active = active_keys(conn)
+    if not active:
+        return records  # подгрузка ещё не запускалась: из базы брать нечего
     version = parsed_version(schedule_dir)
-    for item in list_synced_parsed(conn):
-        if active is None or item["key"] not in active:
-            continue  # файл остался от прошлых запусков и сейчас на страницах курсов не лежит
+    # только файлы, которые сейчас лежат на страницах курсов: остальные остались от прошлых запусков,
+    # и их готовое расписание не нужно качать из базы при каждом пробуждении сервера
+    for item in list_synced_parsed(conn, keys=active):
         try:
             for r in synced_file_records(conn, item, schedule_dir, version):
                 override.setdefault(group_key(r), []).append(r)

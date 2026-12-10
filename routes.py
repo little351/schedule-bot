@@ -17,6 +17,7 @@ from database import (
     get_groups, get_relative_week_sheet, get_user_group, get_week_schedule_grid, set_user_group,
     touch_user, NOTES_LIMIT, add_note, count_notes, delete_note, get_group_subjects, list_notes, update_note,
 )
+from database import db_session
 from formatting import trim_trailing_empty
 import lms_sync
 import santa
@@ -296,10 +297,11 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
         fields.setdefault("due_date", None)
         if not fields["subject"] and not fields["text"]:
             raise HTTPException(status_code=400, detail="empty_note")
-        if count_notes(conn, user_id) >= NOTES_LIMIT:
-            raise HTTPException(status_code=400, detail="too_many_notes")
-        add_note(conn, user_id, fields["subject"], fields["text"], fields["due_date"])
-        return {"notes": list_notes(conn, user_id)}
+        with db_session():  # проверка, запись и новый список - одним соединением с базой
+            if count_notes(conn, user_id) >= NOTES_LIMIT:
+                raise HTTPException(status_code=400, detail="too_many_notes")
+            add_note(conn, user_id, fields["subject"], fields["text"], fields["due_date"])
+            return {"notes": list_notes(conn, user_id)}
 
     @router.patch("/notes/{note_id}")
     def change_note(note_id: int, body: NotePatch, x_init_data: str = Header(default="")):
@@ -307,16 +309,18 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
         fields = _clean_note_fields(body.subject, body.text, body.due_date)
         if body.done is not None:
             fields["done"] = 1 if body.done else 0
-        if not update_note(conn, user_id, note_id, **fields):
-            raise HTTPException(status_code=404, detail="note_not_found")
-        return {"notes": list_notes(conn, user_id)}
+        with db_session():
+            if not update_note(conn, user_id, note_id, **fields):
+                raise HTTPException(status_code=404, detail="note_not_found")
+            return {"notes": list_notes(conn, user_id)}
 
     @router.delete("/notes/{note_id}")
     def remove_note(note_id: int, x_init_data: str = Header(default="")):
         user_id = note_user(x_init_data)
-        if not delete_note(conn, user_id, note_id):
-            raise HTTPException(status_code=404, detail="note_not_found")
-        return {"notes": list_notes(conn, user_id)}
+        with db_session():
+            if not delete_note(conn, user_id, note_id):
+                raise HTTPException(status_code=404, detail="note_not_found")
+            return {"notes": list_notes(conn, user_id)}
 
     @router.post("/campus-map")
     async def campus_map(x_init_data: str = Header(default="")):
