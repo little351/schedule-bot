@@ -149,10 +149,16 @@ def keyboard_action(update, text):
     return None
 
 
-def actions_markup():
-    """Кнопки под выбранной группой: то же, что команды /app, /week, /nweek, /weekdate, /group."""
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📱 Мини-приложение", web_app=WebAppInfo(url=app_url("pick")))],
+def _is_private(update):
+    chat = getattr(update, "effective_chat", None) or getattr(getattr(update, "message", None), "chat", None)
+    return chat is not None and chat.type == "private"
+
+
+def actions_markup(private=True):
+    """Кнопки под выбранной группой: то же, что команды /app, /week, /nweek, /weekdate, /group.
+    Кнопку мини-аппа Telegram разрешает только в личке: в группе с ней сообщение не отправится вовсе."""
+    app_row = [[InlineKeyboardButton("📱 Мини-приложение", web_app=WebAppInfo(url=app_url("pick")))]] if private else []
+    return InlineKeyboardMarkup(app_row + [
         [InlineKeyboardButton("Неделя", callback_data="a:week"), InlineKeyboardButton("След. неделя", callback_data="a:nweek")],
         [InlineKeyboardButton("По дате", callback_data="a:date"), InlineKeyboardButton("Сменить группу", callback_data="a:group")],
     ])
@@ -262,7 +268,8 @@ async def on_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text("Такой группы нет в расписании. Попробуй /group ещё раз.")
             return
         await asyncio.to_thread(set_user_group, conn, query.from_user.id, group)
-        await query.edit_message_text(DONE_TEXT.format(title=group.title), reply_markup=actions_markup())
+        await query.edit_message_text(DONE_TEXT.format(title=group.title),
+                                      reply_markup=actions_markup(_is_private(update)))
         return
 
     level = parts[2] if len(parts) >= 3 and parts[0] in ("c", "b") else None
@@ -1165,7 +1172,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if len(matches) == 1:
         await asyncio.to_thread(set_user_group, conn, telegram_id, matches[0])
-        await update.message.reply_text(DONE_TEXT.format(title=matches[0].title), reply_markup=actions_markup())
+        await update.message.reply_text(DONE_TEXT.format(title=matches[0].title),
+                                        reply_markup=actions_markup(_is_private(update)))
     elif matches:
         await update.message.reply_text(
             "Такая группа есть на нескольких направлениях, выбери свою:",
@@ -1280,6 +1288,9 @@ async def weekdate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not _is_private(update):
+        await update.message.reply_text("Мини-приложение открывается только в личке с ботом: напиши мне /app там.")
+        return
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Открыть расписание", web_app=WebAppInfo(url=app_url("app")))]
     ])
@@ -1296,6 +1307,9 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     document = update.message.document
+    if not document.file_name:  # Telegram присылает документ и без имени файла (например, из некоторых клиентов)
+        await update.message.reply_text("У файла нет имени: пришли его как файл .xlsx, .xls или копию .json.")
+        return
     if document.file_name.lower().endswith(".json"):
         # полная резервная копия (/backup или еженедельная): добавить то, чего нет в базе
         file = await context.bot.get_file(document.file_id)

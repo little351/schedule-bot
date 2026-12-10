@@ -1510,14 +1510,16 @@ function telHref(phone) {
   return "tel:" + digits + (extDigits ? "," + extDigits : "");
 }
 
+// «ё» и «е» в поиске одинаковы: «семенов» находит «Семёнова»
+const searchText = (s) => (s || "").toLowerCase().replace(/ё/g, "е");
 function renderTeachers() {
-  const q = teacherSearch.value.trim().toLowerCase();
+  const q = searchText(teacherSearch.value.trim());
   teachersList.textContent = "";
   let shown = 0;
   for (const dept of teacherDepartments) {
     // кафедра подходит под запрос - показываем всех её сотрудников, иначе ищем по ФИО
-    const deptMatch = q && (dept.name || "").toLowerCase().includes(q);
-    const people = (dept.teachers || []).filter((t) => !q || deptMatch || (t.name || "").toLowerCase().includes(q));
+    const deptMatch = q && searchText(dept.name).includes(q);
+    const people = (dept.teachers || []).filter((t) => !q || deptMatch || searchText(t.name).includes(q));
     if (!people.length) continue;
     const title = document.createElement("div");
     title.className = "dept-title";
