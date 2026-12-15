@@ -166,6 +166,9 @@
   .session-day { font-size: 13px; color: var(--hint); margin: 16px 2px 6px; }
   .session-day:first-child { margin-top: 4px; }
   .session-past { opacity: 0.45; }
+  /* в списке сессии карточки обычные, тип видно только по плашке (в дне расписания карточка красная) */
+  #sessionList .lesson-card.exam { background: var(--card); box-shadow: none; }
+  #sessionList .lesson-card.exam .lesson-time { color: var(--hint); font-weight: 400; }
   .lesson-card {
     background: var(--card);
     border-radius: 14px;
