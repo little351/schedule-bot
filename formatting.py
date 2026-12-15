@@ -27,9 +27,12 @@ def trim_trailing_empty(slots):
 WEEKDAYS_SHORT = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 
 
+# значки тех же цветов, что плашки в мини-аппе
+EXAM_MARKS = {"zachet": "🔵", "difzachet": "🟣", "exam": "🔴", "coursework": "🟠", "consult": "⚪️"}
+
+
 def exam_mark(event):
-    """🔴 у зачёта, экзамена и защиты курсовой; консультация без красного."""
-    return "🔴" if event.get("test") else "⚪️"
+    return EXAM_MARKS.get(event.get("kind"), "🔵")
 
 
 def exam_line(event):

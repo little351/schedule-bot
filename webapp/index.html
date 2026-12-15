@@ -155,6 +155,11 @@
     display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; color: #fff;
     background: #ff453a; border-radius: 6px; padding: 2px 7px; margin-bottom: 5px;
   }
+  /* у каждого типа свой цвет плашки: зачёт синий, диф. зачёт фиолетовый, экзамен красный, курсовая оранжевая */
+  .exam-badge.zachet { background: #0a84ff; }
+  .exam-badge.difzachet { background: #bf5af2; }
+  .exam-badge.exam { background: #ff453a; }
+  .exam-badge.coursework { background: #ff9f0a; }
   .exam-badge.consult { background: #636366; }
   .exam-meta { font-size: 13px; font-weight: 400; color: var(--hint); margin-top: 4px; }
   /* день с зачётом в полосе дат: красная точка под месяцем */
@@ -1369,7 +1374,7 @@ function examCard(time, e) {
         <div class="lesson-body">
           <div class="lesson-top">
             <div class="lesson-time">${esc(time)}</div>
-            <div class="lesson-subject"><span class="exam-badge${consult}">${esc(e.badge)}</span><br>${esc(e.subject)}
+            <div class="lesson-subject"><span class="exam-badge ${esc(e.kind || "")}">${esc(e.badge)}</span><br>${esc(e.subject)}
               ${meta ? `<div class="exam-meta">${esc(meta)}</div>` : ""}</div>
           </div>
         </div>

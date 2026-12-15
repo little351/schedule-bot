@@ -158,14 +158,14 @@ def test_week_text_puts_exams_between_lessons():
         grid[day] = {t: None for t in TIME_SLOTS + [PRACTICE_SLOT]}
     grid["Среда"]["10.40-12.10"] = "Пр. Гимнастика"
     grid["Среда"]["16.40-18.10"] = "Л. Анатомия"
-    event = {"date": "2026-12-16", "time": "14:50", "badge": "ЗАЧЁТ", "kind_title": "Зачёт", "test": True,
+    event = {"date": "2026-12-16", "time": "14:50", "kind": "zachet", "badge": "ЗАЧЁТ", "kind_title": "Зачёт", "test": True,
              "subject": "Физическая культура и спорт", "room": "516 мбк", "teacher": "Козлова В.В."}
     text = format_week_text("10 группа", "14.12", grid, [event])
     wednesday = text.split("*Среда:*")[1].strip().splitlines()
     assert wednesday[1].startswith("*10:40\\-12:10* — Пр")
     assert wednesday[2] == "*13:00\\-14:30* —"
     # пустая пара 14:50-16:20 уступает место зачёту
-    assert wednesday[3].startswith("*14:50* — 🔴 *ЗАЧЁТ* Физическая культура и спорт \\(516 мбк")
+    assert wednesday[3].startswith("*14:50* — 🔵 *ЗАЧЁТ* Физическая культура и спорт \\(516 мбк")
     assert wednesday[4].startswith("*16:40\\-18:10* — Л")
     # неделя без пар, только зачёты
     only = format_week_text("10 группа", None, None, [event], "Неделя с 14.12")
@@ -239,14 +239,14 @@ def test_bot_session_button_and_week(conn, monkeypatch):
     update, context, sent = make(7, bot.KB_WEEK)
     asyncio.run(bot.handle_message(update, context))
     text, markup = sent[-1]
-    assert "Неделя с 14\\.12" in text and "🔴 *ЗАЧЁТ*" in text
+    assert "Неделя с 14\\.12" in text and "🔵 *ЗАЧЁТ*" in text
     assert bot.KB_SESSION in labels(markup)
     asyncio.run(bot.handle_message(update, context))  # второй раз клавиатура уже есть: обычная кнопка приложения
     assert not hasattr(sent[-1][1], "keyboard")
 
     update, context, sent = make(7, bot.KB_SESSION)
     asyncio.run(bot.handle_message(update, context))
-    assert "Расписание сессии" in sent[-1][0] and sent[-1][0].count("🔴") == 10
+    assert "Расписание сессии" in sent[-1][0] and sent[-1][0].count("🔵") == 10
 
     # после последнего зачёта кнопка из старой клавиатуры отвечает и убирает себя
     monkeypatch.setattr(bot, "now_local", lambda: datetime(2027, 1, 12, 9, 0))
@@ -286,3 +286,13 @@ def test_owner_sends_exam_file_to_bot(conn, monkeypatch, tmp_path):
     assert sent[-1][0] == "Готово, это расписание сессии: зачётов и экзаменов 4."
     assert len(exams.for_group(SG)) == 4
     assert os.listdir(schedule_dir) == []  # в папку обычного расписания не лёг, временный файл убран
+
+
+def test_each_kind_has_its_own_color():
+    """Зачёт, диф. зачёт, экзамен, курсовая и консультация различаются цветом и в боте, и в мини-аппе."""
+    from formatting import EXAM_MARKS, exam_mark
+    assert len(set(EXAM_MARKS.values())) == len(exams.KINDS) == 5
+    assert exam_mark({"kind": "exam"}) == "🔴" and exam_mark({"kind": "zachet"}) == "🔵"
+    page = open(os.path.join(ROOT, "webapp", "index.html"), encoding="utf-8").read()
+    for kind in exams.KINDS:
+        assert f".exam-badge.{kind} {{" in page
