@@ -50,6 +50,13 @@ SANTA_MEMBERS_SQL = """
         PRIMARY KEY (game_key, telegram_id)
     )
 """
+# расписание сессии (exams.py): файл и готовый разбор (сжатый JSON). При старте читается только разбор,
+# сам файл лежит на случай, если разбор придётся повторить
+EXAM_FILES_SQL = """
+    CREATE TABLE IF NOT EXISTS exam_files (
+        key TEXT PRIMARY KEY, file_name TEXT, content BLOB_TYPE, sha256 TEXT, fetched_at TEXT, parsed BLOB_TYPE
+    )
+"""
 # колонки участников Санты, добавленные позже (миграция при старте): @username из Telegram
 SANTA_MEMBER_EXTRA_COLUMNS = [("username", "TEXT")]
 logger = logging.getLogger(__name__)
@@ -173,6 +180,7 @@ def _create_pg_schema(cur):
     for column, column_type in SYNCED_PARSED_COLUMNS:
         cur.execute(f"ALTER TABLE synced_files ADD COLUMN IF NOT EXISTS {column} {column_type}")
     cur.execute("CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)")
+    cur.execute(EXAM_FILES_SQL.replace("BLOB_TYPE", "BYTEA"))
     cur.execute("""
         CREATE TABLE IF NOT EXISTS notes (
             id BIGSERIAL PRIMARY KEY, telegram_id BIGINT NOT NULL, subject TEXT, text TEXT,
@@ -308,6 +316,7 @@ def init_db(path="schedule.db"):
     """)
     _add_missing_columns(conn, "synced_files", [("parsed", "BLOB"), ("parsed_version", "TEXT")])
     conn.execute("CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute(EXAM_FILES_SQL.replace("BLOB_TYPE", "BLOB"))
     conn.execute("""
         CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL, subject TEXT, text TEXT,
@@ -528,6 +537,14 @@ def get_user_group(conn, telegram_id):
             set_user_group(conn, telegram_id, group)
         return group
     return value
+
+
+def peek_user_group(conn, telegram_id):
+    """Группа пользователя только из памяти (без обращения к базе) или None: для клавиатуры бота."""
+    state = _memory(conn)
+    with state.lock:
+        value = state.groups.get(telegram_id)
+    return value if isinstance(value, GroupRef) else None
 
 
 def _resolve_legacy_group(conn, name):
@@ -922,6 +939,33 @@ def set_synced_parsed(conn, key, parsed, version):
         return
     conn.execute("UPDATE synced_files SET parsed = ?, parsed_version = ? WHERE key = ?", (parsed, version, key))
     conn.commit()
+
+
+def save_exam_file(conn, key, file_name, content, sha256, fetched_at, parsed):
+    """Файл сессии (exams.py): заменяет файл с тем же ключом."""
+    sql = ("INSERT INTO exam_files (key, file_name, content, sha256, fetched_at, parsed) VALUES (?, ?, ?, ?, ?, ?) "
+           "ON CONFLICT (key) DO UPDATE SET file_name = excluded.file_name, content = excluded.content, "
+           "sha256 = excluded.sha256, fetched_at = excluded.fetched_at, parsed = excluded.parsed")
+    if PG_DSN:
+        import psycopg2
+        with pg_cursor() as cur:
+            cur.execute(sql.replace("?", "%s").replace("excluded.", "EXCLUDED."),
+                        (key, file_name, psycopg2.Binary(content), sha256, fetched_at, psycopg2.Binary(parsed)))
+        return
+    conn.execute(sql, (key, file_name, content, sha256, fetched_at, parsed))
+    conn.commit()
+
+
+def list_exam_parsed(conn):
+    """[{key, file_name, fetched_at, parsed}, ...] без самих файлов: один запрос при старте."""
+    query = "SELECT key, file_name, fetched_at, parsed FROM exam_files WHERE parsed IS NOT NULL ORDER BY key"
+    if PG_DSN:
+        with pg_cursor() as cur:
+            cur.execute(query)
+            rows = cur.fetchall()
+    else:
+        rows = conn.execute(query).fetchall()
+    return [{"key": k, "file_name": n, "fetched_at": f, "parsed": bytes(p)} for k, n, f, p in rows]
 
 
 def delete_synced_file(conn, key):

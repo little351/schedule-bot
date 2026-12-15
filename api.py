@@ -1,4 +1,5 @@
 """Локальный сервер для разработки мини-приложения без бота и вебхука:  uvicorn api:app"""
+import exams
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
@@ -8,6 +9,7 @@ from routes import add_common_middleware, build_router
 
 conn = init_db()
 save_schedule(conn, parse_all_schedules("data"))
+exams.load(conn)
 
 app = FastAPI()
 add_common_middleware(app)
