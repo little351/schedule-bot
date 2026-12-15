@@ -16,6 +16,7 @@ from telegram.ext import (
 )
 
 import attendance
+import exams
 import lms_sync
 import santa
 from parser import parse_file
@@ -27,9 +28,9 @@ from database import (
     get_week_schedule_grid, now_local, get_groups, get_catalog, find_groups, GroupRef, storage_name,
     touch_user, list_users, user_stats, get_program_name, restore_users, users_without_profile, set_user_profile,
     get_sync_state, set_sync_state, export_backup, import_backup, flush_users, USERS_FLUSH_EVERY,
-    get_day_lessons, TIME_SLOTS, PRACTICE_SLOT
+    get_day_lessons, TIME_SLOTS, PRACTICE_SLOT, peek_user_group
 )
-from formatting import format_week_text, with_donation_note
+from formatting import format_week_text, format_session_text, with_donation_note
 
 TOKEN = os.environ.get("BOT_TOKEN") or ""
 WEBAPP_URL = os.environ.get("WEBAPP_URL") or os.environ.get("PUBLIC_URL") or "https://breeding-salvation-splashing.ngrok-free.dev"
@@ -64,6 +65,10 @@ def load_schedules():
         logger.exception("не удалось учесть подгруженные файлы, беру только data/")
         records = lms_sync.disk_records(SCHEDULE_DIR)
     save_schedule(conn, records)
+    try:
+        exams.regroup(conn)  # зачёты раскладываются по группам расписания: группы могли поменяться
+    except Exception:
+        logger.exception("не удалось разложить зачёты по группам")
     # при старте только запоминаем, что показываем; при перечитывании (подгрузка, файл от владельца)
     # сравниваем с прошлым и отмечаем группы, у которых поменялись уже известные дни
     global day_marks
@@ -119,17 +124,41 @@ DONE_TEXT = "Готово, запомнил: {title}.\nВыбери, что по
 # без подписанных данных пользователя (initData), и API мини-аппа его бы не пустил.
 KB_WEEK, KB_NWEEK, KB_DATE, KB_GROUP, KB_APP = "📅 Эта неделя", "➡️ Следующая", "🗓 По дате", "👥 Группа", "📱 Приложение"
 KB_STATS, KB_MARK, KB_HEALTH = "📊 Статистика", "✅ Отметиться", "🩺 Состояние"
-KEYBOARD_ACTIONS = {KB_WEEK: "week", KB_NWEEK: "nweek", KB_DATE: "date", KB_GROUP: "group", KB_APP: "app"}
+# «Сессия» видна, пока у группы впереди зачёт или экзамен (exams.session_active); кнопка из старой клавиатуры
+# работает и после: бот ответит, что сессия закончилась, и пришлёт клавиатуру без неё
+KB_SESSION = "🎓 Сессия"
+KEYBOARD_ACTIONS = {KB_WEEK: "week", KB_NWEEK: "nweek", KB_DATE: "date", KB_GROUP: "group", KB_APP: "app",
+                    KB_SESSION: "session"}
 OWNER_KEYBOARD_ACTIONS = {KB_STATS: "stats", KB_MARK: "mark", KB_HEALTH: "health"}
 DATE_PROMPT = "Напиши дату, например 05.10 или 05.10.2026. Покажу неделю, в которую она попадает."
 
 
-def main_keyboard(owner=False):
-    rows = [[KB_WEEK, KB_NWEEK], [KB_DATE, KB_GROUP, KB_APP]]
+def main_keyboard(owner=False, session=False):
+    rows = [[KB_WEEK, KB_NWEEK, KB_SESSION] if session else [KB_WEEK, KB_NWEEK], [KB_DATE, KB_GROUP, KB_APP]]
     if owner:
         rows.append([KB_STATS, KB_MARK, KB_HEALTH])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="Номер группы или кнопка ниже")
+
+
+# какую клавиатуру (с «Сессией» или без) пользователь получил последней; в памяти, после перезапуска пусто
+_keyboard_session = {}
+
+
+def session_for(telegram_id):
+    """Идёт ли у группы пользователя сессия; группа берётся только из памяти, без запроса к базе."""
+    group = peek_user_group(conn, telegram_id)
+    try:
+        return bool(group) and exams.session_active(group)
+    except Exception:
+        logger.exception("не удалось проверить сессию группы")
+        return False
+
+
+def user_keyboard(telegram_id, owner=False):
+    session = session_for(telegram_id)
+    _keyboard_session[telegram_id] = session
+    return main_keyboard(owner=owner, session=session)
 
 
 def keyboard_for(update):
@@ -137,7 +166,20 @@ def keyboard_for(update):
     chat = getattr(update, "effective_chat", None) or getattr(getattr(update, "message", None), "chat", None)
     if chat is None or chat.type != "private":
         return None
-    return main_keyboard(owner=_is_owner(update))
+    return user_keyboard(update.effective_user.id, owner=_is_owner(update))
+
+
+def keyboard_update_for(update):
+    """Клавиатура, если её пора поменять: у группы началась сессия, а кнопки «Сессия» ещё нет, или закончилась,
+    а кнопка была. Клавиатура в Telegram меняется только вместе с сообщением, поэтому она уходит с расписанием."""
+    user = getattr(update, "effective_user", None)
+    if not _is_private(update) or user is None:
+        return None
+    telegram_id = user.id
+    wanted, shown = session_for(telegram_id), _keyboard_session.get(telegram_id)
+    if wanted == bool(shown) and (shown is not None or not wanted):
+        return None
+    return user_keyboard(telegram_id, owner=_is_owner(update))
 
 
 def keyboard_action(update, text):
@@ -1048,7 +1090,7 @@ async def deliver_broadcast(bot, chat_ids, text, pause=BROADCAST_PAUSE, sleep=as
         for attempt in range(3):
             try:
                 owner = OWNER_ID.isdigit() and str(chat_id) == OWNER_ID
-                await bot.send_message(chat_id=chat_id, text=text, reply_markup=main_keyboard(owner))
+                await bot.send_message(chat_id=chat_id, text=text, reply_markup=user_keyboard(chat_id, owner))
                 sent += 1
                 break
             except RetryAfter as e:
@@ -1199,6 +1241,8 @@ async def run_keyboard_action(update, context, action):
         await group_command(update, context)
     elif action == "app":
         await app_command(update, context)
+    elif action == "session":
+        await session_command(update, context)
     elif action == "stats":
         await stats_command(update, context)
     elif action == "mark":
@@ -1207,21 +1251,47 @@ async def run_keyboard_action(update, context, action):
         await health_command(update, context)
 
 
-async def _send_week(update, group, week_sheet, not_found_msg):
-    if not week_sheet:
+async def _send_week(update, group, week_sheet, not_found_msg, day=None):
+    """Неделя пар и зачётов. day - любой день этой недели (для зачётов): неделя сессии бывает без пар."""
+    week_exams = exams.in_week(group, day or now_local())
+    if not week_sheet and not week_exams:
         await update.message.reply_text(not_found_msg)
         return
-    grid = get_week_schedule_grid(conn, group, week_sheet)
-    text = with_donation_note(format_week_text(group.title, week_sheet, grid))
-    await update.message.reply_text(text, parse_mode="MarkdownV2", reply_markup=open_app_markup(update))
+    grid = get_week_schedule_grid(conn, group, week_sheet) if week_sheet else None
+    monday = (day or now_local()) - timedelta(days=(day or now_local()).weekday())
+    title = None if week_sheet else f"Неделя с {monday:%d.%m}"
+    week_text = (format_week_text(group.title, week_sheet, grid, week_exams, title) if week_exams
+                 else format_week_text(group.title, week_sheet, grid))
+    text = with_donation_note(week_text)
+    # смена клавиатуры важнее кнопки «Открыть в приложении»: у сообщения бывает только одна разметка
+    markup = keyboard_update_for(update) or open_app_markup(update)
+    await update.message.reply_text(text, parse_mode="MarkdownV2", reply_markup=markup)
 
 
-def open_app_markup(update):
+async def session_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/exams и кнопка «Сессия»: зачёты и экзамены группы с сегодняшнего дня."""
+    group = await asyncio.to_thread(get_user_group, conn, update.effective_user.id)
+    if not group:
+        await update.message.reply_text(NO_GROUP_MSG)
+        return
+    events = exams.for_group(group)
+    today = now_local().strftime("%Y-%m-%d")
+    if not any(e["date"] >= today for e in events):
+        text = ("Сессия у твоей группы закончилась." if events
+                else "Расписания сессии для твоей группы пока нет. Как только оно появится на сайте вуза, покажу.")
+        await update.message.reply_text(text, reply_markup=keyboard_update_for(update))
+        return
+    text = with_donation_note(format_session_text(group.title, events, today))
+    markup = keyboard_update_for(update) or open_app_markup(update, "session")
+    await update.message.reply_text(text, parse_mode="MarkdownV2", reply_markup=markup)
+
+
+def open_app_markup(update, src="week"):
     """Кнопка «Открыть в приложении» под расписанием. Кнопки Mini App Telegram разрешает только в личке."""
     chat = getattr(update, "effective_chat", None) or getattr(getattr(update, "message", None), "chat", None)
     if chat is None or chat.type != "private":
         return None
-    return InlineKeyboardMarkup([[InlineKeyboardButton("📱 Открыть в приложении", web_app=WebAppInfo(url=app_url("week")))]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("📱 Открыть в приложении", web_app=WebAppInfo(url=app_url(src)))]])
 
 
 async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1231,7 +1301,7 @@ async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(NO_GROUP_MSG)
         return
     week_sheet = get_current_week_sheet(conn, group)
-    await _send_week(update, group, week_sheet, "Расписание не найдено.")
+    await _send_week(update, group, week_sheet, "Расписание не найдено.", now_local())
 
 
 async def nweek(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1241,7 +1311,8 @@ async def nweek(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(NO_GROUP_MSG)
         return
     week_sheet = get_relative_week_sheet(conn, group, offset=1)
-    await _send_week(update, group, week_sheet, "Расписание на следующую неделю пока не загружено.")
+    await _send_week(update, group, week_sheet, "Расписание на следующую неделю пока не загружено.",
+                     now_local() + timedelta(days=7))
 
 
 def parse_input_date(text):
@@ -1284,7 +1355,7 @@ async def weekdate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     week_sheet = get_week_sheet_for_date(conn, group, target_date)
-    await _send_week(update, group, week_sheet, "Расписание на эту дату не найдено.")
+    await _send_week(update, group, week_sheet, "Расписание на эту дату не найдено.", target_date)
 
 
 async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1339,6 +1410,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await update.message.reply_text("Получил файл, обновляю расписание...")
+    # «Расписание зачетов/экзаменов» - это сессия (exams.py), её обычный разбор не читает
     # чтение файла и перезагрузка расписания идут в фоне: вебхук должен ответить Telegram сразу,
     # иначе на большом файле он посчитает обновление потерянным и пришлёт его ещё раз
     context.application.create_task(_save_upload(update, context, document))
@@ -1355,6 +1427,14 @@ async def _save_upload(update, context, document):
         await file.download_to_drive(tmp_path)
         # сначала проверяем, что файл читается, и только потом кладём его к остальным,
         # чтобы битый файл не ломал загрузку при следующем старте
+        if await asyncio.to_thread(exams.looks_like_exams, tmp_path):
+            with open(tmp_path, "rb") as f:
+                content = f.read()
+            count, unmatched = await asyncio.to_thread(exams.add_file, conn, file_name, content)
+            note = (f"\nНе нашёл группу для {unmatched} из них: такой группы нет в обычном расписании "
+                    f"(проверь название группы в шапке файла)." if unmatched else "")
+            await update.message.reply_text(f"Готово, это расписание сессии: зачётов и экзаменов {count}.{note}")
+            return
         records = await asyncio.to_thread(parse_file, tmp_path, load_config(SCHEDULE_DIR))
         if not records:
             raise ValueError("не нашёл ни одного занятия")
@@ -1397,6 +1477,7 @@ async def post_init(application):
         BotCommand("week", "Расписание на эту неделю"),
         BotCommand("nweek", "Расписание на следующую неделю"),
         BotCommand("weekdate", "Расписание на неделю по дате"),
+        BotCommand("exams", "Расписание сессии: зачёты и экзамены"),
     ])
     # кнопка слева от поля ввода: вместо списка команд открывает мини-апп; команды по-прежнему видны по «/»
     try:
@@ -1472,6 +1553,7 @@ def build_application():
     application.add_handler(CommandHandler("nweek", nweek, filters=new_message))
     application.add_handler(CommandHandler("weekdate", weekdate, filters=new_message))
     application.add_handler(CommandHandler("app", app_command, filters=new_message))
+    application.add_handler(CommandHandler("exams", session_command, filters=new_message))
     if OWNER_ID.isdigit():
         # всем остальным команды владельца не отвечают вовсе: они нигде не публикуются
         owner = filters.User(user_id=int(OWNER_ID)) & new_message

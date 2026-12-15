@@ -19,6 +19,7 @@ from database import (
 )
 from database import db_session
 from formatting import trim_trailing_empty
+import exams
 import lms_sync
 import santa
 from telegram_auth import MAX_AGE_SECONDS, READ_MAX_AGE_SECONDS, validate_init_data
@@ -161,6 +162,24 @@ def _group_json(group):
     return {"program": group.program, "course": group.course, "group": group.name} if group else None
 
 
+def with_exams(lessons, day_exams):
+    """Пары дня и зачёты по времени начала. У зачёта есть только начало; subject с типом впереди - для старых
+    версий мини-аппа из кеша Telegram, новая рисует красную карточку по полю exam."""
+    def minutes(item):
+        start = item.get("time_start") or ""
+        try:
+            h, m = start.replace(".", ":").split(":")[:2]
+            return int(h) * 60 + int(m)
+        except ValueError:
+            return 24 * 60  # «Практика» (на весь день) остаётся в конце
+    items = [dict(lesson) for lesson in lessons]
+    for e in day_exams:
+        items.append({"time_start": e["time"], "time_end": "", "subject": f"{e['kind_title']}: {e['subject']}",
+                      "exam": {"kind": e["kind"], "badge": e["badge"], "test": e["test"], "subject": e["subject"],
+                               "room": e["room"], "teacher": e["teacher"]}})
+    return sorted(items, key=minutes)
+
+
 def schedule_freshness(group):
     """Когда расписание последний раз сверялось с сайтом вуза (МСК) и есть ли у группы недавние изменения.
     Берётся из памяти (lms_sync.status), база при этом не читается."""
@@ -212,18 +231,27 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
             raise HTTPException(status_code=400, detail="bad_date")
 
         week_sheet, lessons = get_day_lessons(conn, group, target_date)
-        if not week_sheet:
+        day_exams = exams.on_date(group, target_date)
+        if not week_sheet and not day_exams:
             raise HTTPException(status_code=404, detail="week_not_found")
+        if day_exams:
+            lessons = with_exams(lessons, day_exams)
 
         return {
             "group": group.name,
             "program": group.program,
-            "week_sheet": week_sheet,
+            "week_sheet": week_sheet or "",
             "day_name": WEEKDAY_MAP.get(target_date.weekday(), "Воскресенье"),
             "date": date,
             "lessons": lessons,
             **schedule_freshness(group),
         }
+
+    @router.get("/exams")
+    def get_exams(telegram_id: int = 0, x_init_data: str = Header(default="")):
+        """«Расписание сессии» в «Другом»: все зачёты, экзамены и консультации группы по порядку."""
+        group = require_group(request_user(x_init_data, telegram_id, max_age=READ_MAX_AGE_SECONDS))
+        return {"group": group.name, "program": group.program, "items": exams.for_group(group)}
 
     @router.get("/schedule")
     def get_schedule(telegram_id: int = 0, offset: int = 0, x_init_data: str = Header(default="")):

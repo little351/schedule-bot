@@ -146,6 +146,26 @@
     font-weight: 600;
   }
 
+  /* зачёт, экзамен, защита курсовой: красная карточка среди пар; консультация серая */
+  .lesson-card.exam { background: rgba(255, 69, 58, 0.14); box-shadow: inset 4px 0 0 #ff453a; }
+  .lesson-card.exam .lesson-time { color: #ff6961; font-weight: 600; }
+  .lesson-card.exam.consult { background: var(--card); box-shadow: inset 4px 0 0 var(--hint); }
+  .lesson-card.exam.consult .lesson-time { color: var(--hint); }
+  .exam-badge {
+    display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; color: #fff;
+    background: #ff453a; border-radius: 6px; padding: 2px 7px; margin-bottom: 5px;
+  }
+  .exam-badge.consult { background: #636366; }
+  .exam-meta { font-size: 13px; font-weight: 400; color: var(--hint); margin-top: 4px; }
+  /* день с зачётом в полосе дат: красная точка под месяцем */
+  .date-pill.has-exam::after {
+    content: ""; display: block; width: 5px; height: 5px; border-radius: 50%; background: #ff453a; margin: 1px auto 0;
+  }
+  .date-pill.selected.has-exam::after { background: #ffffff; }
+  /* «Расписание сессии» в «Другом» */
+  .session-day { font-size: 13px; color: var(--hint); margin: 16px 2px 6px; }
+  .session-day:first-child { margin-top: 4px; }
+  .session-past { opacity: 0.45; }
   .lesson-card {
     background: var(--card);
     border-radius: 14px;
@@ -861,6 +881,9 @@
     <button class="menu-card" data-screen="paneGroup">
       <span class="menu-icon blue">👥</span><span class="menu-title">Моя группа</span><span class="menu-arrow">›</span>
     </button>
+    <button class="menu-card" data-screen="paneSession">
+      <span class="menu-icon red">📕</span><span class="menu-title">Расписание сессии</span><span class="menu-arrow">›</span>
+    </button>
     <button class="menu-card" data-screen="paneNotes">
       <span class="menu-icon orange">📝</span><span class="menu-title">Заметки и дедлайны</span><span class="menu-arrow">›</span>
     </button>
@@ -890,6 +913,11 @@
       <label for="groupSelect">Группа</label>
       <select class="group-select" id="groupSelect"></select>
     </div>
+  </div>
+
+  <div id="paneSession" class="other-screen" style="display:none;">
+    <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Расписание сессии</h1></div>
+    <div id="sessionList"><div class="notes-empty">Загрузка...</div></div>
   </div>
 
   <div id="paneNotes" class="other-screen" style="display:none;">
@@ -1049,6 +1077,55 @@ document.getElementById("todayBtn").addEventListener("click", () => {
   loadDay();
 });
 
+// даты зачётов и экзаменов группы (красная точка в полосе дат), их список - экран «Расписание сессии»
+let examDates = new Set();
+let examItems = null;
+const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+async function loadExams() {
+  if (!telegramId) return;
+  try {
+    const res = await fetch(`/api/exams?telegram_id=${telegramId}`, { headers: authHeaders });
+    if (!res.ok) throw new Error(String(res.status));
+    examItems = (await res.json()).items || [];
+  } catch (err) {
+    examItems = examItems || [];
+    return;
+  }
+  examDates = new Set(examItems.filter(e => e.test).map(e => e.date));
+  renderDateStrip();
+  renderSession();
+}
+
+const WEEKDAYS_FULL = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+const MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+
+function renderSession() {
+  const root = document.getElementById("sessionList");
+  if (examItems === null) { root.innerHTML = '<div class="notes-empty">Загрузка...</div>'; return; }
+  if (!examItems.length) {
+    root.innerHTML = '<div class="notes-empty">Расписание сессии для твоей группы ещё не опубликовано.</div>';
+    return;
+  }
+  const today = isoDate(new Date());
+  // впереди - по порядку, прошедшие - бледные внизу
+  const upcoming = examItems.filter(e => e.date >= today);
+  const past = examItems.filter(e => e.date < today);
+  const block = (items, cls) => {
+    let html = "", day = null;
+    for (const e of items) {
+      if (e.date !== day) {
+        day = e.date;
+        const d = new Date(e.date + "T00:00:00");
+        html += `<div class="session-day ${cls}">${d.getDate()} ${MONTHS_GEN[d.getMonth()]}, ${WEEKDAYS_FULL[d.getDay()]}</div>`;
+      }
+      html += `<div class="${cls}">${examCard(e.time, e)}</div>`;
+    }
+    return html;
+  };
+  root.innerHTML = block(upcoming, "") + (past.length ? '<div class="session-day">Прошли</div>' + block(past, "session-past") : "");
+}
+
 function renderDateStrip() {
   renderTodayButton();
   const pillsEl = document.getElementById("datePills");
@@ -1058,7 +1135,7 @@ function renderDateStrip() {
     const btn = document.createElement("button");
     const wd = d.getDay();  // 0 - воскресенье, 1 - понедельник
     btn.className = "date-pill" + (offset === 0 ? " selected" : "") + (wd === 1 ? " monday" : "")
-      + (wd === 0 || wd === 6 ? " weekend" : "");
+      + (wd === 0 || wd === 6 ? " weekend" : "") + (examDates.has(isoDate(d)) ? " has-exam" : "");
     btn.innerHTML = `<span class="num">${d.getDate()}</span>${MONTH_ABBR[d.getMonth()]}`;
     btn.addEventListener("click", () => {
       selectedDate = d;
@@ -1170,7 +1247,7 @@ async function saveGroup() {
       telegram_id: telegramId, group: chosen.group, program: chosen.program, course: Number(chosen.course),
     }),
   });
-  if (res.ok) { loadDay(); refreshSanta(); }
+  if (res.ok) { loadDay(); refreshSanta(); examItems = null; examDates = new Set(); loadExams(); }
 }
 
 // смена курса или направления только перестраивает списки; сохраняется выбор группы
@@ -1268,7 +1345,7 @@ function renderLessons(container, lessons, note, key = null) {
     container.innerHTML = head + '<div class="status">В этот день пар нет</div>';
     return;
   }
-  container.innerHTML = head + lessons.map(lesson => `
+  container.innerHTML = head + lessons.map(lesson => lesson.exam ? examCard(lesson.time_start, lesson.exam) : `
       <div class="lesson-card">
         <div class="lesson-body">
           <div class="lesson-top">
@@ -1278,6 +1355,22 @@ function renderLessons(container, lessons, note, key = null) {
         </div>
       </div>
     `).join("");
+}
+
+// зачёт, экзамен или консультация карточкой: у них известно только время начала
+function examCard(time, e) {
+  const consult = !e.test ? " consult" : "";
+  const meta = [e.room, e.teacher].filter(Boolean).join(" · ");
+  return `
+      <div class="lesson-card exam${consult}">
+        <div class="lesson-body">
+          <div class="lesson-top">
+            <div class="lesson-time">${esc(time)}</div>
+            <div class="lesson-subject"><span class="exam-badge${consult}">${esc(e.badge)}</span><br>${esc(e.subject)}
+              ${meta ? `<div class="exam-meta">${esc(meta)}</div>` : ""}</div>
+          </div>
+        </div>
+      </div>`;
 }
 
 // «обновлено дд.мм» и плашка об изменениях у группы; что плашку закрыли, помнит только этот телефон
@@ -1461,6 +1554,7 @@ for (const card of document.querySelectorAll(".menu-card[data-screen]")) {
     if (card.dataset.screen === "paneNotes" && !notesLoaded) loadNotes();
     if (card.dataset.screen === "paneTeachers" && !teachersLoaded) loadTeachers();
     if (card.dataset.screen === "paneSanta") loadSanta();
+    if (card.dataset.screen === "paneSession") { renderSession(); loadExams(); }
   });
 }
 function openGroupScreen() {
@@ -2263,6 +2357,7 @@ if (tg.initData) {
 renderDateStrip();
 loadGroups();
 loadDay();
+loadExams();
 // ссылка-приглашение и сообщения бота открывают мини-апп сразу на «Тайном Санте» (?screen=santa)
 if (new URLSearchParams(location.search).get("screen") === "santa") openSantaScreen();
 else refreshSanta();

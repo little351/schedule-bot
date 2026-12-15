@@ -231,7 +231,7 @@ def test_menu_button_opens_mini_app_and_commands_stay(monkeypatch):
 
     app = SimpleNamespace(bot=FakeBot())
     asyncio.run(bot.post_init(app))
-    assert calls["commands"] == ["start", "app", "group", "week", "nweek", "weekdate"]
+    assert calls["commands"] == ["start", "app", "group", "week", "nweek", "weekdate", "exams"]
     assert isinstance(calls["menu"], MenuButtonWebApp)
     assert calls["menu"].text == "Расписание" and calls["menu"].web_app.url == bot.WEBAPP_URL + "?src=menu"
     calls["fail"] = True

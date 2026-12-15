@@ -4,6 +4,7 @@ import hmac
 import os
 from contextlib import asynccontextmanager
 
+import exams
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from telegram import Update
@@ -32,6 +33,7 @@ async def lifespan(app):
     with db_session():
         load_schedules()
         warm_cache(conn)
+        exams.load(conn)  # зачёты и экзамены: exam_files/ и готовый разбор из базы, одним запросом
 
     await application.initialize()
     await post_init(application)
