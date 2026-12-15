@@ -957,15 +957,15 @@ def save_exam_file(conn, key, file_name, content, sha256, fetched_at, parsed):
 
 
 def list_exam_parsed(conn):
-    """[{key, file_name, fetched_at, parsed}, ...] без самих файлов: один запрос при старте."""
-    query = "SELECT key, file_name, fetched_at, parsed FROM exam_files WHERE parsed IS NOT NULL ORDER BY key"
+    """[{key, file_name, fetched_at, parsed, sha256}, ...] без самих файлов: один запрос при старте."""
+    query = "SELECT key, file_name, fetched_at, parsed, sha256 FROM exam_files WHERE parsed IS NOT NULL ORDER BY key"
     if PG_DSN:
         with pg_cursor() as cur:
             cur.execute(query)
             rows = cur.fetchall()
     else:
         rows = conn.execute(query).fetchall()
-    return [{"key": k, "file_name": n, "fetched_at": f, "parsed": bytes(p)} for k, n, f, p in rows]
+    return [{"key": k, "file_name": n, "fetched_at": f, "parsed": bytes(p), "sha256": h} for k, n, f, p, h in rows]
 
 
 def delete_synced_file(conn, key):

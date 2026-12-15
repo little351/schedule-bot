@@ -296,3 +296,107 @@ def test_each_kind_has_its_own_color():
     page = open(os.path.join(ROOT, "webapp", "index.html"), encoding="utf-8").read()
     for kind in exams.KINDS:
         assert f".exam-badge.{kind} {{" in page
+
+
+# --- подгрузка сессии с сайта ---
+
+@pytest.fixture
+def site_env(conn, tmp_path, monkeypatch):
+    import json as _json
+    import lms_sync
+    monkeypatch.setenv("LMS_LOGIN", "student42")
+    monkeypatch.setenv("LMS_PASSWORD", "S3cret-pass")
+    exams_dir = tmp_path / "exam_files"
+    exams_dir.mkdir()
+    (exams_dir / "sources.json").write_text(_json.dumps({
+        "base_url": "https://lms.test", "pages": [{"label": "АФК 1 курс", "url": "/course/view.php?id=15209"}]}),
+        encoding="utf-8")
+    exams.load(conn, str(exams_dir))
+    writes = []
+    real_save = exams.save_exam_file
+    monkeypatch.setattr(exams, "save_exam_file", lambda *a: (writes.append(a[1]), real_save(*a)))
+    return conn, str(exams_dir), writes, lms_sync
+
+
+def sync(site_env, files, **kwargs):
+    import httpx
+    from test_lms_sync import FakeMoodle
+    conn, exams_dir, _, lms_sync = site_env
+    files = {"101": ("prikaz.pdf", b"%PDF-1.4 prikaz"), **files}  # второй файл страницы - не таблица
+    site = FakeMoodle(files=files)
+    factory = lambda base, login, password: lms_sync.MoodleClient(base, login, password,  # noqa: E731
+                                                                  transport=httpx.MockTransport(site), pause=0)
+    return asyncio.run(exams.run_sync(conn, client_factory=factory, exams_dir=exams_dir, **kwargs))
+
+
+def test_sync_takes_exam_files_and_writes_only_changes(site_env):
+    conn, exams_dir, writes, _ = site_env
+    afv = open(os.path.join(EXAMS_DIR, FILES["afv"]), "rb").read()
+    regular = open(os.path.join(ROOT, "data", "1k", "49.03.02_1k_t2-08-26.xls"), "rb").read()
+    files = {"100": ("afv.xls", afv), "101": ("raspisanie.xls", regular)}
+    report = sync(site_env, files)
+    assert not report.problems, report.text()
+    assert writes == ["lms:15209:afv.xls"]  # обычное расписание со страницы не взято
+    assert len(exams.for_group(T209)) == 10
+    assert "других таблиц 1" in report.text()
+    # второй запуск: файл тот же, в базу ничего не пишется
+    report = sync(site_env, files)
+    assert writes == ["lms:15209:afv.xls"] and "без изменений 1" in report.text()
+    # перезапуск сервера: из базы
+    exams.load(conn, exams_dir)
+    assert len(exams.for_group(T209)) == 10
+
+
+def test_sync_drops_file_that_left_the_page(site_env):
+    conn, exams_dir, writes, _ = site_env
+    afv = open(os.path.join(EXAMS_DIR, FILES["afv"]), "rb").read()
+    ped = open(os.path.join(EXAMS_DIR, FILES["ped_exam"]), "rb").read()
+    sync(site_env, {"100": ("afv.xls", afv)})
+    sync(site_env, {"100": ("ped.xls", ped)})  # на странице новый файл вместо старого
+    assert exams.for_group(T209) == [] and len(exams.for_group(SG)) == 4
+    exams.load(conn, exams_dir)  # и после перезапуска старый не возвращается, хотя в базе он лежит
+    assert exams.for_group(T209) == [] and len(exams.for_group(SG)) == 4
+    assert {i["key"] for i in list_exam_parsed(conn)} == {"lms:15209:afv.xls", "lms:15209:ped.xls"}
+
+
+def test_sync_failure_keeps_previous_files(site_env):
+    conn, exams_dir, writes, lms_sync = site_env
+    afv = open(os.path.join(EXAMS_DIR, FILES["afv"]), "rb").read()
+    sync(site_env, {"100": ("afv.xls", afv)})
+    os.environ["LMS_PASSWORD"] = "wrong"
+    report = sync(site_env, {"100": ("afv.xls", afv)})
+    assert report.problems and "сессия" in report.problems[0]
+    assert len(exams.for_group(T209)) == 10
+
+
+def test_site_file_replaces_repository_file_for_its_groups(conn):
+    """Файл с сайта новее файла репозитория: перенесённый зачёт не должен показываться дважды."""
+    repo = exams.for_group(T209)
+    moved = [dict(r, time="16:40") for r in exams.parse_path(os.path.join(EXAMS_DIR, FILES["afv"]))]
+    with exams._store.lock:
+        exams._store.files["lms:15209:afv.xls"] = {"name": "afv.xls", "records": moved, "source": "lms", "sha": "x"}
+    exams.regroup(conn)
+    now = exams.for_group(T209)
+    assert len(now) == len(repo) == 10 and {e["time"] for e in now} == {"16:40"}
+    assert len(exams.for_group(G10)) == 10  # другие группы файла репозитория на месте
+
+
+def test_sources_list_has_all_session_pages():
+    sources = exams.load_sources(EXAMS_DIR)
+    urls = [p["url"] for p in sources["pages"]]
+    assert len(urls) == len(set(urls)) == 50 and sources["base_url"] == "https://lms.sportedu.ru"
+
+
+def test_link_without_file_is_not_a_problem(site_env):
+    """На страницах курса бывают ссылки на ресурсы без файла: это строка в отчёте, а не неполадка
+    (иначе владелец получал бы предупреждение каждый день, а подгрузка повторялась бы через 6 часов)."""
+    import httpx
+    from test_lms_sync import FakeMoodle
+    conn, exams_dir, _, lms_sync = site_env
+    afv = open(os.path.join(EXAMS_DIR, FILES["afv"]), "rb").read()
+    site = FakeMoodle(files={"100": ("afv.xls", afv)})  # у ссылки 101 файла нет
+    factory = lambda base, login, password: lms_sync.MoodleClient(base, login, password,  # noqa: E731
+                                                                  transport=httpx.MockTransport(site), pause=0)
+    report = asyncio.run(exams.run_sync(conn, client_factory=factory, exams_dir=exams_dir))
+    assert not report.problems and "не скачались 1" in report.text()
+    assert len(exams.for_group(T209)) == 10
