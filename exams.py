@@ -24,8 +24,9 @@ import os
 import re
 import tempfile
 import threading
+from urllib.parse import parse_qs, urlparse
 
-from database import GroupRef, get_groups, now_local, list_exam_parsed, save_exam_file
+from database import GroupRef, get_groups, get_sync_state, now_local, list_exam_parsed, save_exam_file, set_sync_state
 from schedule_parsers.common import GROUP_CODE_RE, extract_meta, master_codes
 from schedule_parsers.sheets import SPREADSHEET_EXTENSIONS, open_workbook
 
@@ -307,12 +308,18 @@ def _rebuild(conn):
     groups = get_groups(conn)
     by_group, unmatched = {}, {}
     seen = set()
+    matches = {key: [(r, match_groups(r, groups)) for r in f["records"]] for key, f in _store.files.items()}
+    # у группы есть файл с сайта или от владельца: файлы репозитория для неё устарели (иначе перенесённый зачёт
+    # показывался бы дважды, в старое и в новое время)
+    fresh = {g for key, f in _store.files.items() if f["source"] != "repo" for _, gs in matches[key] for g in gs}
     for key in sorted(_store.files):
-        for r in _store.files[key]["records"]:
-            matched = match_groups(r, groups)
+        repo = _store.files[key]["source"] == "repo"
+        for r, matched in matches[key]:
             if not matched:
                 unmatched[key] = unmatched.get(key, 0) + 1
             for g in matched:
+                if repo and g in fresh:
+                    continue
                 ident = (g, r["date"], r["time"], r["kind"], r["subject"])
                 if ident in seen:  # один и тот же зачёт в двух файлах (например, старая и новая версия)
                     continue
@@ -359,8 +366,13 @@ def load(conn, exams_dir=EXAMS_DIR):
         except Exception:
             logger.exception("не удалось прочитать файл сессии %s", path)
     try:
+        active = _active_keys(conn)
         for item in list_exam_parsed(conn):
-            files[item["key"]] = {"name": item["file_name"], "records": decode(item["parsed"]), "source": "db"}
+            if item["key"].startswith(LMS_PREFIX) and active is not None and item["key"] not in active:
+                continue  # файла больше нет на страницах сайта (заменён новым): в базе лежит, но не показывается
+            source = "lms" if item["key"].startswith(LMS_PREFIX) else "db"
+            files[item["key"]] = {"name": item["file_name"], "records": decode(item["parsed"]), "source": source,
+                                  "sha": item.get("sha256")}
     except Exception:
         logger.exception("не удалось прочитать файлы сессии из базы, беру только exam_files/")
     with _store.lock:
@@ -384,9 +396,177 @@ def add_file(conn, file_name, content, fetched_at=None):
     save_exam_file(conn, key, os.path.basename(file_name), content, hashlib.sha256(content).hexdigest(),
                    fetched_at or now_local().isoformat(timespec="seconds"), encode(records))
     with _store.lock:
-        _store.files[key] = {"name": os.path.basename(file_name), "records": records, "source": "db"}
+        _store.files[key] = {"name": os.path.basename(file_name), "records": records, "source": "db",
+                             "sha": hashlib.sha256(content).hexdigest()}
         _rebuild(conn)
         return len(records), _store.unmatched.get(key, 0)
+
+
+# --- подгрузка с сайта вуза (страницы курсов с расписанием сессии, exam_files/sources.json) ---
+# Тот же вход на сайт, что у обычной подгрузки (lms_sync.MoodleClient), тот же ежедневный запуск. Со страницы берётся
+# каждая таблица, в которой нашлись зачёты или экзамены. В базу пишется только новый или изменившийся файл.
+
+SOURCES_FILE = "sources.json"
+LMS_PREFIX = "lms:"
+ACTIVE_KEY = "exam_active_keys"
+
+
+def load_sources(exams_dir=EXAMS_DIR):
+    path = os.path.join(exams_dir, SOURCES_FILE)
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _active_keys(conn):
+    raw = get_sync_state(conn, ACTIVE_KEY)
+    if not raw:
+        return None
+    try:
+        return set(json.loads(raw))
+    except ValueError:
+        return None
+
+
+def lms_key(page_url, file_name):
+    """Ключ файла с сайта: страница + имя (на разных страницах файлы бывают с одинаковыми именами)."""
+    course = parse_qs(urlparse(page_url).query).get("id", [""])[0] or page_url
+    return f"{LMS_PREFIX}{course}:{file_key(file_name)}"
+
+
+def _fetch(sources, client_factory, list_only, credentials, deadline_minutes):
+    """Сетевая часть в отдельном потоке: вход, страницы, файлы-таблицы. (downloads, listing, errors, skipped):
+    errors - не открылась страница; skipped - не скачался файл (на страницах бывают ссылки без файла, это не беда)."""
+    import time
+    from lms_sync import SyncError, file_extension, find_resources
+    login, password = credentials
+    client = client_factory(sources.get("base_url") or "https://lms.sportedu.ru", login, password)
+    downloads, listing, errors, skipped = [], [], [], []
+    deadline = time.monotonic() + deadline_minutes * 60
+    try:
+        client.login()
+        for page in sources.get("pages", []):
+            label = page.get("label") or page["url"]
+            if time.monotonic() > deadline:
+                errors.append(f"страницы с «{label}» не просмотрены: вышел срок {deadline_minutes:.0f} мин")
+                break
+            try:
+                text, url = client.page(page["url"])
+            except SyncError as e:
+                if "сессия не действует" in str(e):
+                    raise
+                errors.append(f"{label}: {e}")
+                continue
+            names = find_resources(text, url)
+            listing.append((f"{label} ({page['url']})", [name for name, _ in names]))
+            if list_only:
+                continue
+            for name, link in names:
+                if time.monotonic() > deadline:
+                    errors.append(f"файлы с «{label}» не скачаны: вышел срок {deadline_minutes:.0f} мин")
+                    break
+                try:
+                    file_name, content = client.download(link)
+                except SyncError as e:
+                    if "сессия не действует" in str(e):
+                        raise
+                    skipped.append(f"«{name}»: {e}")
+                    continue
+                ext = file_extension(file_name, content)
+                if ext:  # pdf, doc и прочее со страницы не нужно
+                    if not file_name.lower().endswith(ext):
+                        file_name += ext
+                    downloads.append((page["url"], name, file_name, content))
+    finally:
+        client.close()
+    return downloads, listing, errors, skipped
+
+
+async def run_sync(conn, list_only=False, client_factory=None, exams_dir=None):
+    """Один запуск подгрузки сессии. Возвращает lms_sync.Report (строки начинаются с «Сессия»)."""
+    import asyncio
+    import lms_sync
+    report = lms_sync.Report()
+    exams_dir = exams_dir or EXAMS_DIR
+    try:
+        sources = load_sources(exams_dir)
+    except Exception as e:
+        report.problem(f"сессия: не читается {EXAMS_DIR}/{SOURCES_FILE} ({type(e).__name__})")
+        return report
+    if not sources.get("pages"):
+        return report
+    login, password = lms_sync.credentials()
+    if not login or not password:
+        report.info("Сессия: подгрузка не настроена (нет LMS_LOGIN и LMS_PASSWORD).")
+        return report
+    factory = client_factory or (lambda base, user, pw: lms_sync.MoodleClient(base, user, pw))
+    try:
+        downloads, listing, errors, not_downloaded = await asyncio.to_thread(
+            _fetch, sources, factory, list_only, (login, password), lms_sync.max_minutes())
+    except lms_sync.SyncError as e:
+        report.problem(f"сессия: подгрузка не удалась: {e}. Показываю прошлые файлы.")
+        return report
+    except Exception as e:
+        logger.error("подгрузка сессии: %s", lms_sync.scrub(f"{type(e).__name__}: {e}"))
+        report.problem(f"сессия: подгрузка не удалась ({type(e).__name__}). Показываю прошлые файлы.")
+        return report
+
+    if list_only:
+        report.info("Страницы сессии:")
+        for label, names in listing:
+            report.info(f"{label}: файлов {len(names)}")
+            report.lines.extend(f"  • {name}" for name in names[:30])
+        for error in errors:
+            report.problem("сессия: " + error)
+        return report
+
+    for error in errors:
+        report.problem("сессия: " + error)
+    if not_downloaded:
+        report.info(f"Сессия: не скачались {len(not_downloaded)} ссылок (обычно это ссылки без файла): "
+                    + "; ".join(not_downloaded[:5]))
+    with _store.lock:
+        known = {k: f.get("sha") for k, f in _store.files.items()}
+    seen, fresh, unchanged, skipped = set(), [], 0, 0
+    for page_url, name, file_name, content in downloads:
+        key = lms_key(page_url, file_name)
+        if key in seen:
+            continue
+        sha = hashlib.sha256(content).hexdigest()
+        if known.get(key) == sha:
+            seen.add(key)
+            unchanged += 1
+            continue
+        try:
+            records = await asyncio.to_thread(parse_bytes, content, file_name)
+        except Exception as e:
+            report.problem(f"сессия: {file_name} не читается ({type(e).__name__})")
+            continue
+        if not records:
+            skipped += 1  # на странице лежит что-то другое (обычное расписание, график)
+            continue
+        await asyncio.to_thread(save_exam_file, conn, key, file_name, content, sha,
+                                lms_sync._now().isoformat(timespec="seconds"), encode(records))
+        seen.add(key)
+        fresh.append((key, file_name, records, sha))
+    with _store.lock:
+        for key, file_name, records, sha in fresh:
+            _store.files[key] = {"name": file_name, "records": records, "source": "lms", "sha": sha}
+        previous = {k for k in _store.files if k.startswith(LMS_PREFIX)}
+        active = seen | previous if errors or not_downloaded else seen  # часть страниц не открылась: прежние файлы не выбрасываем
+        for key in previous - active:
+            _store.files.pop(key, None)
+        _rebuild(conn)
+        unmatched = sum(_store.unmatched.get(key, 0) for key in active)
+    if seen and active != _active_keys(conn):
+        await asyncio.to_thread(set_sync_state, conn, ACTIVE_KEY, json.dumps(sorted(active), ensure_ascii=False))
+    for key, file_name, records, _ in fresh:
+        report.ok(f"сессия: {file_name}: {'обновлён' if known.get(key) else 'новый'}, событий {len(records)}")
+    report.info(f"Сессия: страниц {len(listing)}, файлов сессии {len(seen)} (новых или изменённых {len(fresh)}, "
+                f"без изменений {unchanged}), других таблиц {skipped}"
+                + (f"; событий без группы {unmatched}" if unmatched else ""))
+    return report
 
 
 def for_group(group: GroupRef):

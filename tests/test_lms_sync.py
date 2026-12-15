@@ -267,6 +267,8 @@ def test_sync_command_reports_and_reloads_schedule(env, monkeypatch):
     monkeypatch.setattr(bot, "SCHEDULE_DIR", schedule_dir)
     monkeypatch.setattr(lms_sync, "MoodleClient", lambda b, l, p: MoodleClient(b, l, p, transport=httpx.MockTransport(FakeMoodle()), pause=0))
     monkeypatch.setattr(lms_sync, "status", {"checked_at": None, "changed": {}})
+    import exams
+    monkeypatch.setattr(exams, "EXAMS_DIR", schedule_dir)  # страниц сессии в этой проверке нет
     sent = []
 
     class Msg:

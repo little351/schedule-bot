@@ -796,6 +796,16 @@ def _chunks(text, size=3800):
 async def run_lms_sync(list_only=False):
     """Один запуск подгрузки; после успешной смены файлов расписание перечитывается. Возвращает Report."""
     report = await lms_sync.run_sync(conn, SCHEDULE_DIR, list_only=list_only)
+    # расписание сессии - с отдельных страниц, тем же запуском; его неполадки попадают в общий отчёт
+    try:
+        session = await exams.run_sync(conn, list_only=list_only)
+        if session.lines:
+            report.lines.append("")
+        report.lines.extend(session.lines)
+        report.problems.extend(session.problems)
+    except Exception as e:
+        logger.exception("подгрузка сессии: ошибка")
+        report.problem(f"сессия: подгрузка не удалась ({type(e).__name__})")
     if list_only:
         return report
     if report.changed:
