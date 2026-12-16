@@ -37,6 +37,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-green: #4cd964;
     --icon-purple: #c77dff;
     --santa-field: rgba(0, 0, 0, 0.25);
+    --fab-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
     color-scheme: dark;       /* системные поля (выбор даты, списки) тоже тёмные */
   }
   /* Светлая тема: data-theme="light" ставит скрипт в <head> по выбору в «Другом» (см. applyTheme) */
@@ -59,6 +60,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-green: #28a745;
     --icon-purple: #a347d6;
     --santa-field: rgba(255, 255, 255, 0.7);
+    --fab-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     color-scheme: light;
   }
   * { box-sizing: border-box; }
@@ -658,17 +660,19 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     gap: 6px;
     padding: 10px 18px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 90, 110, 0.45);
-    background: #3a1820;
-    color: #fff;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
     font: inherit;
     font-size: 15px;
     font-weight: 600;
     white-space: nowrap;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    box-shadow: var(--fab-shadow);
   }
+  .santa-fab:active { background: var(--card-pressed); }
+  .santa-fab svg { width: 18px; height: 18px; color: var(--icon-red); flex: none; }
   .santa-fab[hidden] { display: none; }
-  .santa-fab .santa-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff453a; }
+  .santa-fab .santa-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
   .santa-fab .santa-dot[hidden] { display: none; }
   body.has-santa-fab { padding-bottom: 140px; }  /* последняя пара не уходит под кнопку */
   .menu-icon.red { background: rgba(255, 55, 95, 0.18); }
@@ -977,6 +981,14 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
 <div id="otherTab" style="display:none;">
   <div id="otherMenu">
     <h1>Другое</h1>
+    <div class="menu-card theme-card">
+      <span class="menu-icon gray"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2"/><path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715"/><path d="M16 12a4 4 0 0 0-4-4"/><path d="m19 5-1.256 1.256"/><path d="M20 12h2"/></svg></span><span class="menu-title">Тема</span>
+      <div class="theme-seg" id="themeSeg" role="radiogroup" aria-label="Тема">
+        <button data-theme="dark" role="radio">Тёмная</button>
+        <button data-theme="light" role="radio">Светлая</button>
+        <button data-theme="auto" role="radio">Как в Telegram</button>
+      </div>
+    </div>
     <button class="menu-card" data-screen="paneGroup">
       <span class="menu-icon blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span><span class="menu-title">Моя группа</span><span class="menu-arrow">›</span>
     </button>
@@ -998,14 +1010,6 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     <button class="menu-card" data-screen="paneMap">
       <span class="menu-icon green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg></span><span class="menu-title">Карта вуза</span><span class="menu-arrow">›</span>
     </button>
-    <div class="menu-card theme-card">
-      <span class="menu-icon gray"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2"/><path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715"/><path d="M16 12a4 4 0 0 0-4-4"/><path d="m19 5-1.256 1.256"/><path d="M20 12h2"/></svg></span><span class="menu-title">Тема</span>
-      <div class="theme-seg" id="themeSeg" role="radiogroup" aria-label="Тема">
-        <button data-theme="dark" role="radio">Тёмная</button>
-        <button data-theme="light" role="radio">Светлая</button>
-        <button data-theme="auto" role="radio">Как в Telegram</button>
-      </div>
-    </div>
   </div>
 
   <div id="paneGroup" class="other-screen" style="display:none;">
@@ -1097,7 +1101,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
 </div>
 
 <div class="tab-bar">
-  <button class="santa-fab" id="santaFab" hidden><span id="santaFabText">🎅 Тайный Санта</span><span class="santa-dot" id="santaFabDot" hidden></span></button>
+  <button class="santa-fab" id="santaFab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8"/><path d="M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/></svg><span id="santaFabText">Тайный Санта</span><span class="santa-dot" id="santaFabDot" hidden></span></button>
   <button class="tab-btn active" id="tabSchedule">
     <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg></span>
     Расписание
@@ -2513,7 +2517,7 @@ function showSantaFab() {
   fab.hidden = !visible;
   document.body.classList.toggle("has-santa-fab", visible);
   const g = santa && santa.game;
-  document.getElementById("santaFabText").textContent = g && g.member && g.target ? "🎁 Кому я дарю" : "🎅 Тайный Санта";
+  document.getElementById("santaFabText").textContent = g && g.member && g.target ? "Кому я дарю" : "Тайный Санта";
   const key = santaNews();
   let seen = true;
   try { seen = !key || localStorage.getItem(key) === "1"; } catch (e) {}
