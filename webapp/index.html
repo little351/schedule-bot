@@ -413,6 +413,20 @@
   .menu-icon.purple { background: rgba(175, 82, 222, 0.2); }
   .menu-icon.green { background: rgba(52, 199, 89, 0.18); }
   .menu-icon.blue { background: rgba(10, 132, 255, 0.2); }
+  /* Иконки: набор Lucide (lucide.dev, лицензия ISC), встроены прямо в разметку, цвет берут из color */
+  svg[viewBox="0 0 24 24"] {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .menu-icon svg { width: 26px; height: 26px; }
+  .menu-icon.blue { color: #4da3ff; }
+  .menu-icon.red { color: #ff5a7a; }
+  .menu-icon.orange { color: #ffb340; }
+  .menu-icon.green { color: #4cd964; }
+  .menu-icon.purple { color: #c77dff; }
   .menu-title { flex: 1; }
   .menu-arrow { color: var(--hint); font-size: 22px; }
   .screen-head {
@@ -452,6 +466,7 @@
     padding: 0;
     transition: transform 0.4s ease;
   }
+  .rand-gear svg { width: 20px; height: 20px; vertical-align: middle; }
   .rand-gear.open { transform: rotate(90deg); background: var(--accent); }
   .rand-title {
     font-size: 18px;
@@ -673,6 +688,7 @@
     font-size: 20px;
     overflow: hidden;
   }
+  .cal-btn svg { width: 22px; height: 22px; color: var(--text); }
   .cal-btn input {
     position: absolute;
     inset: 0;
@@ -726,7 +742,8 @@
 
   /* --- Карта вуза --- */
   .map-card { background: var(--card); border-radius: 16px; padding: 22px 18px; text-align: center; }
-  .map-icon { font-size: 44px; }
+  .map-icon { color: #4cd964; }
+  .map-icon svg { width: 48px; height: 48px; stroke-width: 1.75; }
   .map-text { color: var(--hint); font-size: 14px; line-height: 1.4; margin-top: 8px; }
   .map-error { color: #ff453a; font-size: 14px; margin-top: 10px; min-height: 18px; }
 
@@ -821,8 +838,10 @@
     padding: 4px 0;
   }
   .tab-btn .tab-icon {
-    font-size: 20px;
+    display: flex;
+    height: 24px;
   }
+  .tab-btn .tab-icon svg { width: 24px; height: 24px; stroke-width: 1.9; }
   .tab-btn.active {
     color: var(--accent);
   }
@@ -878,7 +897,7 @@
   </div>
 
   <button class="menu-card" id="aboutOpen">
-    <span class="menu-icon blue">👥</span>
+    <span class="menu-icon blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span>
     <span class="menu-title">Авторы</span>
     <span class="menu-arrow">›</span>
   </button>
@@ -904,25 +923,25 @@
   <div id="otherMenu">
     <h1>Другое</h1>
     <button class="menu-card" data-screen="paneGroup">
-      <span class="menu-icon blue">👥</span><span class="menu-title">Моя группа</span><span class="menu-arrow">›</span>
+      <span class="menu-icon blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span><span class="menu-title">Моя группа</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneSession">
-      <span class="menu-icon red">📕</span><span class="menu-title">Расписание сессии</span><span class="menu-arrow">›</span>
+      <span class="menu-icon red"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v16"/><path d="m16 12 2 2 4-4"/><path d="M22 6V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2h4.001A2 2 0 0 0 22 17v-1.344"/></svg></span><span class="menu-title">Расписание сессии</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneNotes">
-      <span class="menu-icon orange">📝</span><span class="menu-title">Заметки и дедлайны</span><span class="menu-arrow">›</span>
+      <span class="menu-icon orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg></span><span class="menu-title">Заметки и дедлайны</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneTeachers">
-      <span class="menu-icon green">🎓</span><span class="menu-title">Преподаватели</span><span class="menu-arrow">›</span>
+      <span class="menu-icon green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></span><span class="menu-title">Преподаватели</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneRandom">
-      <span class="menu-icon purple">🎲</span><span class="menu-title">Рандомайзер</span><span class="menu-arrow">›</span>
+      <span class="menu-icon purple"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/></svg></span><span class="menu-title">Рандомайзер</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneSanta" id="santaMenu" hidden>
-      <span class="menu-icon red">🎅</span><span class="menu-title">Тайный Санта</span><span class="menu-arrow">›</span>
+      <span class="menu-icon red"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8"/><path d="M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/></svg></span><span class="menu-title">Тайный Санта</span><span class="menu-arrow">›</span>
     </button>
     <button class="menu-card" data-screen="paneMap">
-      <span class="menu-icon green">🗺️</span><span class="menu-title">Карта вуза</span><span class="menu-arrow">›</span>
+      <span class="menu-icon green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg></span><span class="menu-title">Карта вуза</span><span class="menu-arrow">›</span>
     </button>
   </div>
 
@@ -953,7 +972,7 @@
       <input type="text" id="noteText" placeholder="Заметка или задание" maxlength="500" autocomplete="off">
       <div class="note-form-row">
         <input type="text" class="date-input" id="noteDue" placeholder="Дедлайн: ДД.ММ или ДД.ММ.ГГГГ" inputmode="numeric" maxlength="10" autocomplete="off">
-        <label class="cal-btn" aria-label="Выбрать дату в календаре">📅<input type="date" id="noteDuePicker"></label>
+        <label class="cal-btn" aria-label="Выбрать дату в календаре"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg><input type="date" id="noteDuePicker"></label>
       </div>
       <div class="note-error" id="noteError"></div>
       <div class="note-form-row"><button class="note-add" id="noteAdd" style="flex:1;padding:12px;">Добавить</button></div>
@@ -975,7 +994,7 @@
   <div id="paneRandom" class="other-screen" style="display:none;">
   <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Рандомайзер</h1></div>
   <div class="rand-card" id="randCard">
-    <button class="rand-gear" id="randGear" aria-label="Настройки">⚙️</button>
+    <button class="rand-gear" id="randGear" aria-label="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button>
     <div class="rand-title" id="randTitle"></div>
 
     <div class="rand-settings" id="randSettings">
@@ -1001,7 +1020,7 @@
   <div id="paneMap" class="other-screen" style="display:none;">
     <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Карта вуза</h1></div>
     <div class="map-card">
-      <div class="map-icon">🗺️</div>
+      <div class="map-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg></div>
       <div class="map-text">Схема территории: корпуса, общежития, бассейн, манеж и входы с Сиреневого бульвара. Бот пришлёт её в чат, там её удобно приближать и сохранить.</div>
       <button class="rand-btn" id="mapBtn">Получить схему вуза</button>
       <div class="map-error" id="mapError"></div>
@@ -1017,15 +1036,15 @@
 <div class="tab-bar">
   <button class="santa-fab" id="santaFab" hidden><span id="santaFabText">🎅 Тайный Санта</span><span class="santa-dot" id="santaFabDot" hidden></span></button>
   <button class="tab-btn active" id="tabSchedule">
-    <span class="tab-icon">📅</span>
+    <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg></span>
     Расписание
   </button>
   <button class="tab-btn" id="tabImportant">
-    <span class="tab-icon">⚠️</span>
+    <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
     Важное
   </button>
   <button class="tab-btn" id="tabOther">
-    <span class="tab-icon">🎲</span>
+    <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg></span>
     Другое
   </button>
 </div>
