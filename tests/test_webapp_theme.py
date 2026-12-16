@@ -41,3 +41,18 @@ def test_theme_switch_wired():
         assert f'data-theme="{t}"' in PAGE
     assert 'localStorage.setItem("theme"' in PAGE
     assert 'tg.onEvent("themeChanged"' in PAGE
+
+
+def test_theme_card_first_in_other():
+    # решение Артёма: выбор темы в самом верху «Другого»
+    menu = PAGE.split('<div id="otherMenu">')[1].split('class="menu-card')
+    assert 'theme-card' in menu[1].split('"')[0] or menu[1].startswith(' theme-card')
+
+
+def test_santa_fab_follows_theme():
+    # кнопка Санты на «Расписании»: цвета темы и иконка Lucide, без эмодзи (на светлой теме была тёмно-бордовой)
+    fab = re.search(r'<button class="santa-fab".*?</button>', PAGE, re.S).group(0)
+    assert "<svg" in fab and "🎅" not in fab and "🎁" not in fab
+    css = re.search(r"\.santa-fab \{(.*?)\}", PAGE, re.S).group(1)
+    assert "var(--card)" in css and "var(--text)" in css
+    assert "🎅" not in re.search(r'santaFabText"\)\.textContent = [^;]*;', PAGE).group(0)
