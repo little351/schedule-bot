@@ -1533,6 +1533,7 @@ function showTab(tab) {
     t.btn.classList.toggle("active", t === tab);
   }
   showSantaFab();
+  updateBackButton();
 }
 for (const tab of tabs) {
   tab.btn.addEventListener("click", () => showTab(tab));
@@ -1543,6 +1544,7 @@ function showAbout(open) {
   document.getElementById("importantMain").style.display = open ? "none" : "";
   document.getElementById("aboutPane").style.display = open ? "" : "none";
   window.scrollTo(0, 0);
+  updateBackButton();
 }
 document.getElementById("aboutOpen").addEventListener("click", () => showAbout(true));
 document.querySelector(".about-back").addEventListener("click", () => showAbout(false));
@@ -1555,6 +1557,7 @@ function showOther(id) {
   otherMenu.style.display = id ? "none" : "";
   for (const sc of otherScreens) sc.style.display = sc.id === id ? "" : "none";
   window.scrollTo(0, 0);
+  updateBackButton();
 }
 for (const card of document.querySelectorAll(".menu-card[data-screen]")) {
   card.addEventListener("click", () => {
@@ -1575,6 +1578,34 @@ for (const back of document.querySelectorAll(".back-btn:not(.about-back)")) {
     if (back.dataset.back === "paneTeachers") window.scrollTo(0, teachersScroll);
   });
 }
+
+// --- Кнопка «Назад» Telegram: системный жест «назад» (Android) и кнопка в шапке ---
+// Без неё жест сворачивал мини-апп. Теперь он ведёт на шаг назад: экран «Другого» или «Авторы» → их список,
+// вкладка «Важное» или «Другое» → «Расписание». На «Расписании» кнопки нет, и жест, как раньше, сворачивает.
+// Шаг назад узнаём по тому, что сейчас видно на экране (DOM), поэтому отдельный стек истории не нужен.
+const isShown = el => el && el.style.display !== "none";
+function backStep() {
+  if (isShown(document.getElementById("importantTab"))) {
+    if (isShown(document.getElementById("aboutPane"))) return () => showAbout(false);
+    return () => showTab(tabs[0]);
+  }
+  if (isShown(document.getElementById("otherTab"))) {
+    const sc = [...document.querySelectorAll(".other-screen")].find(isShown);
+    const back = sc && sc.querySelector(".back-btn");
+    if (back) return () => back.click();  // та же кнопка «‹» на экране: у преподавателя возврат к списку
+    return () => showTab(tabs[0]);
+  }
+  return null;
+}
+function updateBackButton() {
+  const bb = tg.BackButton;
+  if (!bb) return;
+  try { backStep() ? bb.show() : bb.hide(); } catch (e) {}
+}
+if (tg.BackButton) {
+  tg.BackButton.onClick(() => { const step = backStep(); if (step) step(); updateBackButton(); });
+}
+updateBackButton();
 
 // --- Карта вуза: бот присылает схему в чат, мини-апп закрывается ---
 const mapBtn = document.getElementById("mapBtn");
