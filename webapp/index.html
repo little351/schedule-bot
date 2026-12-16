@@ -1397,7 +1397,7 @@ function teachersBlock(teachers) {
   for (const t of teachers) {
     const row = document.createElement(t.name ? "button" : "div");
     row.className = "lt-row";
-    const meta = t.name ? [t.position, t.department].filter(Boolean).join(" · ")
+    const meta = t.name ? (t.position || "")
                         : "Полного ФИО нет в списке преподавателей вуза";
     row.innerHTML = `<span>👤</span><div class="lt-body"><div class="lt-name">${esc(t.name || t.short)}</div>
         <div class="lt-meta">${esc(meta)}</div></div>${t.name && t.id ? '<span class="menu-arrow">›</span>' : ""}`;
