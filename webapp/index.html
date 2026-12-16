@@ -162,6 +162,20 @@
   .exam-badge.coursework { background: #ff9f0a; }
   .exam-badge.consult { background: #636366; }
   .exam-meta { font-size: 13px; font-weight: 400; color: var(--hint); margin-top: 4px; }
+  /* нажатие на пару раскрывает преподавателей: полное ФИО, должность, кафедра; строка открывает карточку */
+  .lesson-card.tappable { cursor: pointer; }
+  .lesson-card.tappable:active { background: var(--card-pressed); }
+  .lesson-more { flex: 0 0 auto; color: var(--hint); font-size: 13px; transition: transform 0.15s; }
+  .lesson-card.open .lesson-more { transform: rotate(180deg); }
+  .lesson-teachers { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--card-pressed); }
+  .lt-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: none; color: var(--text);
+            text-align: left; padding: 6px 0; font: inherit; }
+  .lt-row + .lt-row { border-top: 1px solid var(--card-pressed); }
+  .lt-body { flex: 1; min-width: 0; }
+  .lt-name { font-size: 15px; font-weight: 600; word-break: break-word; }
+  .lt-meta { font-size: 13px; color: var(--hint); margin-top: 2px; }
+  .lt-meta::first-letter { text-transform: uppercase; }
+  .lt-row .menu-arrow { flex: 0 0 auto; color: var(--hint); }
   /* день с зачётом в полосе дат: красная точка под месяцем */
   .date-pill.has-exam::after {
     content: ""; display: block; width: 5px; height: 5px; border-radius: 50%; background: #ff453a; margin: 1px auto 0;
@@ -1353,16 +1367,72 @@ function renderLessons(container, lessons, note, key = null) {
     container.innerHTML = head + '<div class="status">В этот день пар нет</div>';
     return;
   }
-  container.innerHTML = head + lessons.map(lesson => lesson.exam ? examCard(lesson.time_start, lesson.exam) : `
-      <div class="lesson-card">
+  shownLessons = lessons;
+  // teachers есть только в ответах нового сервера: у старых сохранённых дней карточка не раскрывается
+  container.innerHTML = head + lessons.map((lesson, i) => lesson.exam ? examCard(lesson.time_start, lesson.exam) : `
+      <div class="lesson-card${Array.isArray(lesson.teachers) ? " tappable" : ""}" data-i="${i}">
         <div class="lesson-body">
           <div class="lesson-top">
             <div class="lesson-time">${esc(lesson.time_start)}<br>${esc(lesson.time_end)}</div>
             <div class="lesson-subject">${esc(lesson.subject)}</div>
+            ${Array.isArray(lesson.teachers) ? '<div class="lesson-more">▾</div>' : ""}
           </div>
         </div>
       </div>
     `).join("");
+}
+
+// --- Преподаватель по нажатию на пару ---
+let shownLessons = [];
+let teacherFromSchedule = false;  // карточку открыли с расписания: «назад» возвращает туда, а не в список
+let scheduleScroll = 0;
+
+function teachersBlock(teachers) {
+  const box = document.createElement("div");
+  box.className = "lesson-teachers";
+  if (!teachers.length) {
+    box.innerHTML = '<div class="lt-meta">Преподаватель в расписании не указан.</div>';
+    return box;
+  }
+  for (const t of teachers) {
+    const row = document.createElement(t.name ? "button" : "div");
+    row.className = "lt-row";
+    const meta = t.name ? [t.position, t.department].filter(Boolean).join(" · ")
+                        : "Полного ФИО нет в списке преподавателей вуза";
+    row.innerHTML = `<span>👤</span><div class="lt-body"><div class="lt-name">${esc(t.name || t.short)}</div>
+        <div class="lt-meta">${esc(meta)}</div></div>${t.name && t.id ? '<span class="menu-arrow">›</span>' : ""}`;
+    if (t.name && t.id) row.addEventListener("click", (e) => { e.stopPropagation(); openTeacherById(t.id); });
+    box.appendChild(row);
+  }
+  return box;
+}
+
+document.getElementById("container").addEventListener("click", (e) => {
+  const card = e.target.closest(".lesson-card.tappable");
+  if (!card) return;
+  const open = card.querySelector(".lesson-teachers");
+  if (open) {
+    open.remove();
+    card.classList.remove("open");
+    return;
+  }
+  const lesson = shownLessons[Number(card.dataset.i)];
+  if (!lesson || !Array.isArray(lesson.teachers)) return;
+  card.querySelector(".lesson-body").appendChild(teachersBlock(lesson.teachers));
+  card.classList.add("open");
+  if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+});
+
+async function openTeacherById(id) {
+  if (!teachersLoaded) await loadTeachers();
+  for (const dept of teacherDepartments) {
+    const t = (dept.teachers || []).find((x) => x.id === id);
+    if (!t) continue;
+    scheduleScroll = window.scrollY;
+    showTab(tabs[2]);
+    openTeacher(t, dept, true);
+    return;
+  }
 }
 
 // зачёт, экзамен или консультация карточкой: у них известно только время начала
@@ -1536,7 +1606,13 @@ function showTab(tab) {
   updateBackButton();
 }
 for (const tab of tabs) {
-  tab.btn.addEventListener("click", () => showTab(tab));
+  tab.btn.addEventListener("click", () => {
+    if (teacherFromSchedule) {  // ушли с карточки преподавателя, открытой с пары, через нижнюю панель
+      teacherFromSchedule = false;
+      showOther(null);
+    }
+    showTab(tab);
+  });
 }
 
 // --- «Авторы» внизу «Важного»: свой экран с кнопкой «назад» ---
@@ -1574,6 +1650,14 @@ function openGroupScreen() {
 }
 for (const back of document.querySelectorAll(".back-btn:not(.about-back)")) {
   back.addEventListener("click", () => {
+    if (back.dataset.back === "paneTeachers" && teacherFromSchedule) {
+      // карточку открыли нажатием на пару: возвращаемся в расписание на то же место
+      teacherFromSchedule = false;
+      showOther(null);
+      showTab(tabs[0]);
+      window.scrollTo(0, scheduleScroll);
+      return;
+    }
     showOther(back.dataset.back || null);
     if (back.dataset.back === "paneTeachers") window.scrollTo(0, teachersScroll);
   });
@@ -1726,8 +1810,9 @@ async function copyText(text) {
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
 }
 
-function openTeacher(t, dept) {
-  teachersScroll = window.scrollY;
+function openTeacher(t, dept, fromSchedule = false) {
+  teacherFromSchedule = fromSchedule;
+  if (!fromSchedule) teachersScroll = window.scrollY;
   teacherProfile.textContent = "";
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
