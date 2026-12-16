@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime
 from typing import Optional
@@ -67,6 +68,68 @@ def _read_teachers(path):
     except (OSError, ValueError, AttributeError):
         return []
     return [d for d in departments if isinstance(d, dict) and d.get("name")]
+
+
+# «Иванов И.И.», «Иванов И. И.», «Гасанова-Матвеева З.А.», «Иванов И.» в тексте пары
+_SHORT_NAME_RE = re.compile(r"(?<![А-Яа-яЁё])([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)\s+([А-ЯЁ])\.(?:\s?([А-ЯЁ])\.)?")
+_teacher_index = {}  # id(списка кафедр) -> (кафедры, индекс): пересобирается вместе с кешем teachers.json
+
+
+def _norm(word):
+    return word.lower().replace("ё", "е")
+
+
+def _build_teacher_index(departments):
+    """(фамилия, инициалы) -> {ФИО: карточка}. Ключи и с одним инициалом, и с двумя; у двойной фамилии
+    ещё и по первой части («Гасанова З.А.» в расписании -> «Гасанова-Матвеева Земфира Ариф кызы»)."""
+    index = {}
+    for dept in departments:
+        for t in dept.get("teachers") or []:
+            parts = (t.get("name") or "").split()
+            if len(parts) < 2:
+                continue
+            card = {"id": t.get("id", ""), "name": t["name"], "position": t.get("position", ""),
+                    "department": dept["name"]}
+            surnames = {_norm(parts[0]), _norm(parts[0].split("-")[0])}
+            initials = [_norm(parts[1][0])]
+            if len(parts) > 2:
+                initials.append(initials[0] + _norm(parts[2][0]))
+            for surname in surnames:
+                for ini in initials:
+                    index.setdefault((surname, ini), {}).setdefault(t["name"], card)
+    return index
+
+
+def lesson_teachers(subject, departments=None):
+    """Преподаватели пары по тексту из расписания: [{"short": «Баранов В.А.», "name": полное ФИО или "",
+    "id", "position", "department"}]. Полное ФИО ставится, только если в data/teachers.json ровно один
+    подходящий человек; иначе остаётся то, что написано в расписании. База не читается."""
+    if departments is None:
+        departments = load_teachers()
+    cached = _teacher_index.get("current")
+    if not cached or cached[0] is not departments:
+        cached = (departments, _build_teacher_index(departments))
+        _teacher_index["current"] = cached
+    index = cached[1]
+    out, seen = [], set()
+    for surname, first, second in _SHORT_NAME_RE.findall(subject or ""):
+        short = f"{surname} {first}." + (f"{second}." if second else "")
+        if short in seen:
+            continue
+        seen.add(short)
+        found = index.get((_norm(surname), _norm(first + second))) or {}
+        if len(found) == 1:
+            out.append({"short": short, **next(iter(found.values()))})
+        else:
+            out.append({"short": short, "name": "", "id": "", "position": "", "department": ""})
+    return out
+
+
+def with_teachers(lessons):
+    """Пары дня с полем teachers (для показа ФИО по нажатию в мини-аппе); зачёты не трогаются."""
+    departments = load_teachers()
+    return [lesson if lesson.get("exam") else {**lesson, "teachers": lesson_teachers(lesson["subject"], departments)}
+            for lesson in lessons]
 
 
 class GroupBody(BaseModel):
@@ -236,6 +299,7 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
             raise HTTPException(status_code=404, detail="week_not_found")
         if day_exams:
             lessons = with_exams(lessons, day_exams)
+        lessons = with_teachers(lessons)
 
         return {
             "group": group.name,
