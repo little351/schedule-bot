@@ -1,4 +1,4 @@
-"""Выбор темы в мини-аппе: светлая, тёмная (по умолчанию) или как в Telegram."""
+"""Выбор темы в мини-аппе: как в Telegram (по умолчанию), светлая или тёмная."""
 import os
 import re
 
@@ -32,7 +32,7 @@ def test_theme_applied_before_first_paint():
     # тема ставится в <head>, до разметки, чтобы при открытии не мигала тёмная
     head = PAGE.split("<body>")[0]
     assert "document.documentElement.dataset.theme = themeResolved(themeChoice())" in head
-    assert 'return "dark";' in head  # по умолчанию как было
+    assert 'return "auto";' in head  # по умолчанию как в Telegram (решение Артёма)
 
 
 def test_theme_switch_wired():
