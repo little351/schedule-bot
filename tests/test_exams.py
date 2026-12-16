@@ -400,3 +400,14 @@ def test_link_without_file_is_not_a_problem(site_env):
     report = asyncio.run(exams.run_sync(conn, client_factory=factory, exams_dir=exams_dir))
     assert not report.problems and "не скачались 1" in report.text()
     assert len(exams.for_group(T209)) == 10
+
+
+def test_exam_dot_does_not_change_date_strip_height():
+    """Точка зачёта в полосе дат не должна быть отдельной строкой (display: block), иначе полоса прыгает
+    по высоте, когда в ней появляется или исчезает день с зачётом."""
+    import re
+    page = open(os.path.join(ROOT, "webapp", "index.html"), encoding="utf-8").read()
+    rule = re.search(r"\.date-pill\.has-exam::after\s*\{([^}]*)\}", page).group(1)
+    assert "position: absolute" in rule
+    assert "display: block" not in rule
+    assert re.search(r"\.date-pill\s*\{[^}]*position: relative", page)

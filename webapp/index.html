@@ -176,9 +176,12 @@
   .lt-meta { font-size: 13px; color: var(--hint); margin-top: 2px; }
   .lt-meta::first-letter { text-transform: uppercase; }
   .lt-row .menu-arrow { flex: 0 0 auto; color: var(--hint); }
-  /* день с зачётом в полосе дат: красная точка под месяцем */
+  /* день с зачётом в полосе дат: красная точка под месяцем. Точка поверх плашки (absolute), а не отдельной строкой:
+     иначе плашка с точкой выше остальных и вся полоса дат прыгает, когда такой день появляется или уходит */
+  .date-pill { position: relative; }
   .date-pill.has-exam::after {
-    content: ""; display: block; width: 5px; height: 5px; border-radius: 50%; background: #ff453a; margin: 1px auto 0;
+    content: ""; position: absolute; left: 50%; bottom: 2px; width: 5px; height: 5px; margin-left: -2.5px;
+    border-radius: 50%; background: #ff453a;
   }
   .date-pill.selected.has-exam::after { background: #ffffff; }
   /* «Расписание сессии» в «Другом» */
