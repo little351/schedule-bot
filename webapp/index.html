@@ -5,6 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Расписание</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+// Тема: "dark" (по умолчанию, как было), "light" или "auto" (как в Telegram). Хранится только на телефоне.
+function themeChoice() {
+  try { const t = localStorage.getItem("theme"); if (t === "light" || t === "auto") return t; } catch (e) {}
+  return "dark";
+}
+function themeResolved(choice) {
+  if (choice !== "auto") return choice;
+  try { return window.Telegram.WebApp.colorScheme === "light" ? "light" : "dark"; } catch (e) { return "dark"; }
+}
+document.documentElement.dataset.theme = themeResolved(themeChoice());
+</script>
 <style>
   :root {
     --bg: #000000;
@@ -15,6 +27,39 @@
     --accent: #0a84ff;
     --border: #2c2c2e;
     --weekend: #c98d89;       /* число выходного: еле заметный красноватый, как в календаре */
+    --red: #ff453a;           /* красный текст: ошибки, «НЕТ», просроченный дедлайн */
+    --green: #34c759;
+    --orange: #ff9f0a;
+    --exam-time: #ff6961;
+    --icon-blue: #4da3ff;
+    --icon-red: #ff5a7a;
+    --icon-orange: #ffb340;
+    --icon-green: #4cd964;
+    --icon-purple: #c77dff;
+    --santa-field: rgba(0, 0, 0, 0.25);
+    color-scheme: dark;       /* системные поля (выбор даты, списки) тоже тёмные */
+  }
+  /* Светлая тема: data-theme="light" ставит скрипт в <head> по выбору в «Другом» (см. applyTheme) */
+  :root[data-theme="light"] {
+    --bg: #f2f2f7;
+    --card: #ffffff;
+    --card-pressed: #e5e5ea;
+    --text: #000000;
+    --hint: #8a8a8e;
+    --accent: #007aff;
+    --border: #d1d1d6;
+    --weekend: #c0504a;
+    --red: #e0352b;
+    --green: #248a3d;
+    --orange: #c56a00;
+    --exam-time: #d70015;
+    --icon-blue: #007aff;
+    --icon-red: #ff2d55;
+    --icon-orange: #f08a00;
+    --icon-green: #28a745;
+    --icon-purple: #a347d6;
+    --santa-field: rgba(255, 255, 255, 0.7);
+    color-scheme: light;
   }
   * { box-sizing: border-box; }
   body {
@@ -148,7 +193,7 @@
 
   /* зачёт, экзамен, защита курсовой: красная карточка среди пар; консультация серая */
   .lesson-card.exam { background: rgba(255, 69, 58, 0.14); box-shadow: inset 4px 0 0 #ff453a; }
-  .lesson-card.exam .lesson-time { color: #ff6961; font-weight: 600; }
+  .lesson-card.exam .lesson-time { color: var(--exam-time); font-weight: 600; }
   .lesson-card.exam.consult { background: var(--card); box-shadow: inset 4px 0 0 var(--hint); }
   .lesson-card.exam.consult .lesson-time { color: var(--hint); }
   .exam-badge {
@@ -350,7 +395,7 @@
   .info-card .about-person p { font-size: 13px; line-height: 1.4; }
   .about-founder { text-align: center; padding: 22px 16px; }
   .about-founder .about-avatar { width: 76px; height: 76px; font-size: 26px; margin: 0 auto 12px; background: linear-gradient(135deg, #ff9f0a, #ff375f); }
-  .about-tag { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(255, 159, 10, 0.18); color: #ff9f0a; font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+  .about-tag { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(255, 159, 10, 0.18); color: var(--orange); font-size: 12px; font-weight: 700; margin-bottom: 8px; }
   .about-founder-name { font-size: 24px; font-weight: 800; margin-bottom: 6px; }
 
   /* --- Вкладка "Другое" --- */
@@ -422,12 +467,22 @@
     stroke-linejoin: round;
   }
   .menu-icon svg { width: 26px; height: 26px; }
-  .menu-icon.blue { color: #4da3ff; }
-  .menu-icon.red { color: #ff5a7a; }
-  .menu-icon.orange { color: #ffb340; }
-  .menu-icon.green { color: #4cd964; }
-  .menu-icon.purple { color: #c77dff; }
+  .menu-icon.blue { color: var(--icon-blue); }
+  .menu-icon.red { color: var(--icon-red); }
+  .menu-icon.orange { color: var(--icon-orange); }
+  .menu-icon.green { color: var(--icon-green); }
+  .menu-icon.purple { color: var(--icon-purple); }
   .menu-title { flex: 1; }
+  /* --- Тема (последняя карточка «Другого») --- */
+  .theme-card { flex-wrap: wrap; row-gap: 14px; }
+  .menu-icon.gray { background: rgba(142, 142, 147, 0.2); color: var(--hint); }
+  .theme-seg { flex: 1 1 100%; display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: var(--bg); }
+  .theme-seg button {
+    flex: 1 1 auto; border: none; border-radius: 9px; padding: 9px 6px; background: none; color: var(--hint);
+    font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap;
+  }
+  @media (max-width: 360px) { .theme-seg button { font-size: 13px; padding: 9px 4px; } }
+  .theme-seg button.active { background: var(--accent); color: #ffffff; }
   .menu-arrow { color: var(--hint); font-size: 22px; }
   .screen-head {
     display: flex;
@@ -512,8 +567,8 @@
     font-weight: 600;
     margin-top: 6px;
   }
-  .rand-split .y { color: #34c759; }
-  .rand-split .n { color: #ff453a; }
+  .rand-split .y { color: var(--green); }
+  .rand-split .n { color: var(--red); }
   .rand-reset {
     margin-top: 12px;
     background: none;
@@ -558,8 +613,8 @@
     min-height: 50px;
     color: var(--hint);
   }
-  .rand-result.yes { color: #34c759; }
-  .rand-result.no { color: #ff453a; }
+  .rand-result.yes { color: var(--green); }
+  .rand-result.no { color: var(--red); }
   .rand-result.pop { animation: rand-pop 0.45s ease-out; }
   @keyframes rand-pop {
     0% { transform: scale(0.5); opacity: 0.3; }
@@ -632,10 +687,10 @@
   }
   .santa-btn:disabled { opacity: 0.5; }
   .santa-btn.ghost { background: var(--card-pressed); color: var(--text); }
-  .santa-btn.danger { background: none; color: #ff453a; font-weight: 500; }
+  .santa-btn.danger { background: none; color: var(--red); font-weight: 500; }
   .santa-target { text-align: center; background: linear-gradient(135deg, rgba(255, 55, 95, 0.22), rgba(255, 159, 10, 0.16)); }
   .santa-target .santa-who { font-size: 24px; font-weight: 800; margin: 4px 0 12px; word-break: break-word; }
-  .santa-target .santa-field { text-align: left; background: rgba(0, 0, 0, 0.25); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+  .santa-target .santa-field { text-align: left; background: var(--santa-field); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
   .santa-field b { display: block; font-size: 12px; color: var(--hint); font-weight: 600; margin-bottom: 2px; }
   .santa-field div { font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
   .santa-terms { font-size: 14px; color: var(--hint); line-height: 1.5; }
@@ -647,8 +702,8 @@
   .santa-member button { background: var(--card-pressed); border: none; color: var(--text); border-radius: 8px; padding: 6px 9px; font-size: 13px; }
   .santa-member .santa-at, .santa-at { background: none; padding: 0; color: var(--accent); font-size: 13px; border-radius: 0; }
   .santa-at-big { display: block; margin: -6px auto 12px; font-size: 16px; font-weight: 600; }
-  .santa-error { color: #ff453a; font-size: 13px; margin-top: 8px; min-height: 0; }
-  .santa-ok { color: #30d158; font-size: 13px; margin-top: 8px; }
+  .santa-error { color: var(--red); font-size: 13px; margin-top: 8px; min-height: 0; }
+  .santa-ok { color: var(--green); font-size: 13px; margin-top: 8px; }
   .santa-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
   .santa-row input[type=checkbox] { width: 20px; height: 20px; flex: none; }
 
@@ -674,8 +729,8 @@
   }
   .note-form-row { display: flex; gap: 8px; }
   .note-form-row .date-input { flex: 1; min-width: 0; }
-  .note-form input.bad { border-color: #ff453a; }
-  .note-error { color: #ff453a; font-size: 12px; min-height: 0; }
+  .note-form input.bad { border-color: var(--red); }
+  .note-error { color: var(--red); font-size: 12px; min-height: 0; }
   .cal-btn {
     position: relative;
     flex: 0 0 auto;
@@ -735,17 +790,17 @@
   .note-text { font-size: 15px; line-height: 1.4; word-break: break-word; white-space: pre-wrap; }
   .note-item.done .note-text, .note-item.done .note-subject { text-decoration: line-through; opacity: 0.5; }
   .note-due { display: inline-block; margin-top: 6px; font-size: 12px; color: var(--hint); }
-  .note-due.soon { color: #ff9f0a; font-weight: 600; }
-  .note-due.late { color: #ff453a; font-weight: 600; }
+  .note-due.soon { color: var(--orange); font-weight: 600; }
+  .note-due.late { color: var(--red); font-weight: 600; }
   .note-del { flex: 0 0 auto; background: none; border: none; color: var(--hint); font-size: 18px; padding: 0 2px; }
   .notes-empty { text-align: center; color: var(--hint); font-size: 14px; padding: 24px 0; }
 
   /* --- Карта вуза --- */
   .map-card { background: var(--card); border-radius: 16px; padding: 22px 18px; text-align: center; }
-  .map-icon { color: #4cd964; }
+  .map-icon { color: var(--icon-green); }
   .map-icon svg { width: 48px; height: 48px; stroke-width: 1.75; }
   .map-text { color: var(--hint); font-size: 14px; line-height: 1.4; margin-top: 8px; }
-  .map-error { color: #ff453a; font-size: 14px; margin-top: 10px; min-height: 18px; }
+  .map-error { color: var(--red); font-size: 14px; margin-top: 10px; min-height: 18px; }
 
   /* --- Преподаватели --- */
   .teacher-search {
@@ -788,7 +843,7 @@
   }
   .tp-field:active { background: var(--card-pressed); }
   .tp-label { font-size: 12px; color: var(--hint); display: flex; justify-content: space-between; gap: 8px; }
-  .tp-label .tp-copied { color: #34c759; }
+  .tp-label .tp-copied { color: var(--green); }
   .tp-value { font-size: 15px; margin-top: 3px; line-height: 1.4; word-break: break-word; white-space: pre-line; }
   .tp-actions { display: flex; gap: 8px; margin: 6px 0 8px; }
   .tp-actions a, .tp-actions button {
@@ -943,6 +998,14 @@
     <button class="menu-card" data-screen="paneMap">
       <span class="menu-icon green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg></span><span class="menu-title">Карта вуза</span><span class="menu-arrow">›</span>
     </button>
+    <div class="menu-card theme-card">
+      <span class="menu-icon gray"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2"/><path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715"/><path d="M16 12a4 4 0 0 0-4-4"/><path d="m19 5-1.256 1.256"/><path d="M20 12h2"/></svg></span><span class="menu-title">Тема</span>
+      <div class="theme-seg" id="themeSeg" role="radiogroup" aria-label="Тема">
+        <button data-theme="dark" role="radio">Тёмная</button>
+        <button data-theme="light" role="radio">Светлая</button>
+        <button data-theme="auto" role="radio">Как в Telegram</button>
+      </div>
+    </div>
   </div>
 
   <div id="paneGroup" class="other-screen" style="display:none;">
@@ -1053,6 +1116,29 @@
 const tg = window.Telegram.WebApp;
 tg.ready();
 tg.expand();
+
+// Тема мини-аппа (выбор в «Другом»): цвета в CSS-переменных, шапку и фон окна Telegram красим так же
+function applyTheme() {
+  const choice = themeChoice();
+  const theme = themeResolved(choice);
+  document.documentElement.dataset.theme = theme;
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  const card = getComputedStyle(document.documentElement).getPropertyValue("--card").trim();
+  try { if (tg.isVersionAtLeast("6.1")) { tg.setHeaderColor(bg); tg.setBackgroundColor(bg); } } catch (e) {}
+  try { if (tg.isVersionAtLeast("7.10")) tg.setBottomBarColor(card); } catch (e) {}
+  document.querySelectorAll("#themeSeg button").forEach(b => {
+    const on = b.dataset.theme === choice;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+document.querySelectorAll("#themeSeg button").forEach(b => b.addEventListener("click", () => {
+  try { localStorage.setItem("theme", b.dataset.theme); } catch (e) {}
+  applyTheme();
+}));
+// «Как в Telegram»: тема Telegram сменилась, пока мини-апп открыт
+tg.onEvent("themeChanged", () => { if (themeChoice() === "auto") applyTheme(); });
+applyTheme();
 // --tg-viewport-stable-height ставит telegram-web-app.js; без Telegram (в браузере) панель просто прижата к низу
 if (tg.viewportStableHeight) document.body.classList.add("tg-stable");
 

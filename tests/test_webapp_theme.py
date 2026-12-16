@@ -1,0 +1,43 @@
+"""Выбор темы в мини-аппе: светлая, тёмная (по умолчанию) или как в Telegram."""
+import os
+import re
+
+PAGE = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "index.html"),
+            encoding="utf-8").read()
+
+
+def _block(selector):
+    m = re.search(re.escape(selector) + r" \{(.*?)\n  \}", PAGE, re.S)
+    assert m, selector
+    return dict(re.findall(r"(--[\w-]+):\s*([^;]+);", m.group(1)))
+
+
+def test_light_theme_overrides_every_color():
+    # переменная без светлого значения осталась бы тёмной на белом фоне
+    dark, light = _block(":root"), _block(':root[data-theme="light"]')
+    assert set(dark) == set(light)
+    for name in ("--bg", "--card", "--text"):
+        assert dark[name] != light[name], name
+
+
+def test_text_colors_follow_theme():
+    # красный/зелёный/оранжевый текст берётся из переменных, иначе в светлой теме он плохо читается
+    css = PAGE.split("</style>")[0]
+    css = re.sub(r":root \{.*?\n  \}", "", css, count=1, flags=re.S)
+    for color in ("#ff453a", "#34c759", "#30d158", "#ff9f0a", "#ff6961", "#4da3ff", "#4cd964"):
+        assert not re.search(r"(?<![-\w])color:\s*" + color, css), color
+
+
+def test_theme_applied_before_first_paint():
+    # тема ставится в <head>, до разметки, чтобы при открытии не мигала тёмная
+    head = PAGE.split("<body>")[0]
+    assert "document.documentElement.dataset.theme = themeResolved(themeChoice())" in head
+    assert 'return "dark";' in head  # по умолчанию как было
+
+
+def test_theme_switch_wired():
+    assert 'id="themeSeg"' in PAGE
+    for t in ("dark", "light", "auto"):
+        assert f'data-theme="{t}"' in PAGE
+    assert 'localStorage.setItem("theme"' in PAGE
+    assert 'tg.onEvent("themeChanged"' in PAGE
