@@ -1,0 +1,127 @@
+"""«Что нового» в мини-аппе: новости владельца из бота (/news), лента и красные точки «новое»."""
+import asyncio
+import os
+import re
+import sys
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("BOT_TOKEN", "123:abc")
+
+import news  # noqa: E402
+from database import init_db  # noqa: E402
+
+PAGE = open(os.path.join(ROOT, "webapp", "index.html"), encoding="utf-8").read()
+
+
+def test_parse_title_and_text():
+    assert news.parse("Новая кнопка\nТеперь можно X.\nИ ещё Y.") == ("Новая кнопка", "Теперь можно X.\nИ ещё Y.")
+    assert news.parse("Новая кнопка | Теперь можно X") == ("Новая кнопка", "Теперь можно X")
+    assert news.parse("Только заголовок") == ("Только заголовок", "")
+    assert news.parse("   ") is None
+    assert len(news.parse("а" * 300)[0]) == news.MAX_TITLE
+
+
+def test_add_load_delete(tmp_path):
+    conn = init_db(str(tmp_path / "n.db"))
+    news.add(conn, "Первая", "раз", datetime(2026, 12, 18, 20, 30))
+    news.add(conn, "Вторая", "два", datetime(2026, 12, 19, 9, 0))
+    items = news.load(conn)
+    assert [n["title"] for n in items] == ["Вторая", "Первая"]  # свежие первыми
+    assert items[0]["at"] == "2026-12-19T09:00" and items[0]["id"] != items[1]["id"]
+    assert news.delete(conn, {2}) == 1
+    assert [n["title"] for n in news.load(conn)] == ["Вторая"]
+    assert news.delete(conn, {5}) == 0
+
+
+def test_same_second_gets_unique_id(tmp_path):
+    conn = init_db(str(tmp_path / "n.db"))
+    at = datetime(2026, 12, 18, 20, 30)
+    news.add(conn, "А", "", at)
+    news.add(conn, "Б", "", at)
+    ids = [n["id"] for n in news.load(conn)]
+    assert len(set(ids)) == 2
+
+
+def test_old_news_trimmed(tmp_path):
+    conn = init_db(str(tmp_path / "n.db"))
+    for i in range(news.MAX_NEWS + 5):
+        news.add(conn, f"№{i}", "", datetime(2026, 12, 1, 10, i))
+    assert len(news.load(conn)) == news.MAX_NEWS
+
+
+def test_api_news_from_memory(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routes import build_router
+    conn = init_db(str(tmp_path / "n.db"))
+    news.add(conn, "Из бота", "текст", datetime(2026, 12, 18, 20, 30))
+    app = FastAPI()
+    app.include_router(build_router(conn, None))
+    items = TestClient(app).get("/api/news").json()["items"]
+    assert [n["title"] for n in items] == ["Из бота"]
+
+
+@pytest.fixture
+def owner(tmp_path, monkeypatch):
+    import bot
+    monkeypatch.setattr(bot, "conn", init_db(str(tmp_path / "a.db")))
+    monkeypatch.setattr(bot, "OWNER_ID", "42")
+    sent = []
+
+    async def reply_text(text, **kw):
+        sent.append(text)
+
+    def call(text):
+        message = SimpleNamespace(reply_text=reply_text, text=text, chat=SimpleNamespace(id=42))
+        update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=42))
+        asyncio.run(bot.news_command(update, SimpleNamespace(args=text.split()[1:])))
+        return sent[-1]
+    return SimpleNamespace(bot=bot, call=call)
+
+
+def test_news_command_add_list_del(owner):
+    reply = owner.call("/news Новая функция\nКороткое описание.")
+    assert "Новая функция" in reply and "/news del 1" in reply
+    assert [n["title"] for n in news.load(owner.bot.conn)] == ["Новая функция"]
+    assert news.load(owner.bot.conn)[0]["text"] == "Короткое описание."
+    assert "1. " in owner.call("/news") and "Новая функция" in owner.call("/news")
+    assert "Убрано новостей: 1" in owner.call("/news del 1")
+    assert news.load(owner.bot.conn) == []
+    assert "пока нет" in owner.call("/news")
+
+
+def test_news_command_owner_only():
+    import bot
+    src = open(os.path.join(ROOT, "bot.py"), encoding="utf-8").read()
+    owner_block = src.split("owner = filters.User")[1].split("application.add_handler(MessageHandler")[0]
+    assert '("news", news_command)' in owner_block
+
+
+def test_static_news_ids_unique_and_dated():
+    block = PAGE.split("const NEWS = [")[1].split("];")[0]
+    ids = re.findall(r'id: "([^"]+)"', block)
+    assert ids and len(ids) == len(set(ids))
+    assert len(re.findall(r'at: "\d{4}-\d{2}-\d{2}"', block)) == len(ids)
+
+
+def test_important_tab_layout():
+    main = PAGE.split('<div id="importantMain">')[1].split('<div id="newsList">')[0]
+    for pane in ("paneAboutApp", "paneSupport", "aboutPane"):
+        assert f'data-pane="{pane}"' in main
+        head = re.search(rf'<div id="{pane}" class="imp-screen"(.*?)</h1>', PAGE, re.S)
+        assert head and 'class="back-btn about-back' in head.group(1), pane
+    # номер для доната и «Скопировать» остались
+    assert 'id="copyBtn"' in PAGE and "8 999 556 75 97" in PAGE
+
+
+def test_dots_wired():
+    assert 'id="importantDot"' in PAGE
+    assert 'fetch("/api/news")' in PAGE
+    assert "NEWS_FRESH_DAYS" in PAGE and "localStorage" in PAGE
+    # жест «назад» с экранов «Важного» ведёт к плиткам
+    assert '.querySelectorAll(".imp-screen")].some(isShown)) return () => showAbout(null)' in PAGE
