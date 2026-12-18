@@ -1154,7 +1154,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   </button>
   <button class="tab-btn" id="tabOther">
     <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg></span>
-    Другое
+    Другое<span class="new-dot" id="otherDot" hidden></span>
   </button>
 </div>
 
@@ -1921,6 +1921,9 @@ function showNewsDots() {
     dot.className = "new-dot";
     card.insertBefore(dot, card.querySelector(".menu-arrow, .theme-seg"));
   }
+  // точка на кнопке «Другое», пока внутри есть видимая карточка с точкой (скрытая, например Санта не в сезон, не в счёт)
+  document.getElementById("otherDot").hidden = ![...document.querySelectorAll("#otherMenu .menu-card > .new-dot")]
+    .some(d => !d.parentElement.hidden);
 }
 function markNewsCard(open) {
   for (const n of newsAll()) if (n.open === open) lsSet(NEWS_CARD + n.id, "1");
@@ -2702,6 +2705,7 @@ function showSantaFab() {
 function showSantaBanner() {  // старое имя: вызывается после каждого ответа /api/santa
   showSantaFab();
   document.getElementById("santaMenu").hidden = !(santaSeason() || (santa && santa.game));
+  showNewsDots();  // карточка Санты могла появиться: точка на «Другом» учитывает только видимые карточки
 }
 function markSantaSeen() {
   const key = santaNews();
