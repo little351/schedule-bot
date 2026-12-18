@@ -62,8 +62,8 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-green: #28a745;
     --icon-purple: #a347d6;
     --santa-field: #ffffff;
-    --santa-hl: #fff0f3;
-    --santa-hl-border: rgba(255, 45, 85, 0.35);
+    --santa-hl: #ffdce5;
+    --santa-hl-border: #ff7a98;
     --fab-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     color-scheme: light;
   }
@@ -731,8 +731,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .santa-btn.ghost { background: var(--card-pressed); color: var(--text); }
   .santa-btn.danger { background: none; color: var(--red); font-weight: 500; }
   /* «Ты даришь»: выделена ровным красноватым фоном с рамкой и иконкой подарка (полупрозрачный градиент в светлой теме был грязно-розовым) */
-  .santa-target { text-align: center; padding-top: 20px; background: var(--santa-hl); box-shadow: inset 0 0 0 1.5px var(--santa-hl-border); }
+  .santa-target { text-align: center; padding-top: 20px; background: var(--santa-hl); box-shadow: inset 0 0 0 2px var(--santa-hl-border); }
   .santa-target .menu-icon { background: var(--santa-field); }
+  .santa-target .santa-kicker { color: var(--icon-red); }
   .santa-target .menu-icon { margin: 0 auto 10px; }
   .santa-kicker { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: 0.04em; }
   .santa-target .santa-who { font-size: 24px; font-weight: 800; margin: 4px 0 12px; word-break: break-word; }
