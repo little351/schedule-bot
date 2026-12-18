@@ -18,6 +18,7 @@ from telegram.ext import (
 import attendance
 import exams
 import lms_sync
+import news
 import santa
 from parser import parse_file
 from schedule_parsers import upload_dir
@@ -1082,6 +1083,48 @@ def format_health(now=None):
     return "\n".join(lines)
 
 
+# --- новости для ленты «Что нового» в мини-аппе (только владелец): /news ---
+NEWS_HELP = ("Новость для «Что нового» в приложении:\n/news Заголовок\nКороткий текст (с новой строки)\n"
+             "или в одну строку: /news Заголовок | текст\nУбрать: /news del <номер>")
+
+
+async def news_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/news - список новостей; /news <заголовок>\n<текст> - добавить; /news del <номер> - убрать.
+    Мини-апп покажет новость в «Что нового» с красной точкой у кнопки «Важное» (у кого приложение уже открыто,
+    после следующего открытия). Пользователям бот сам ничего не пишет."""
+    raw = re.sub(r"^/news(@\w+)?\s*", "", update.message.text or "", count=1)
+    args = raw.split()
+    if args and args[0].lower() == "del":
+        numbers = {int(a) for a in args[1:] if a.isdigit()}
+        if not numbers:
+            await update.message.reply_text("Номер новости - число из списка /news, например: /news del 1")
+            return
+        try:
+            removed = await asyncio.to_thread(news.delete, conn, numbers)
+        except Exception:
+            logger.exception("новость не убралась")
+            await update.message.reply_text("База недоступна, новость не убралась. Попробуй через минуту.")
+            return
+        await update.message.reply_text(f"Убрано новостей: {removed}." if removed else "Нет новостей с такими номерами.")
+        return
+    parsed = news.parse(raw)
+    if parsed:
+        title, text = parsed
+        try:
+            await asyncio.to_thread(news.add, conn, title, text, now_local())
+        except Exception:
+            logger.exception("новость не записалась")
+            await update.message.reply_text("База недоступна, новость не записалась. Попробуй через минуту.")
+            return
+        await update.message.reply_text(f"Новость в приложении:\n\n{title}\n{text}".rstrip()
+                                        + "\n\nУбрать: /news del 1")
+        return
+    items = news.load(conn)
+    lines = [f"{i}. {n['at'][8:10]}.{n['at'][5:7]} {n['title']}" for i, n in enumerate(items, 1)]
+    await update.message.reply_text(("Новости из бота:\n" + "\n".join(lines) if lines else "Новостей из бота пока нет.")
+                                    + "\n\n" + NEWS_HELP)
+
+
 async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(format_health())
 
@@ -1569,7 +1612,8 @@ def build_application():
         owner = filters.User(user_id=int(OWNER_ID)) & new_message
         for command, callback in [("users", users_command), ("stats", stats_command), ("lms_check", lms_check_command),
                                   ("backup", backup_command), ("sync", sync_command), ("broadcast", broadcast_command),
-                                  ("health", health_command), ("mark", mark_command), ("santa", santa_command)]:
+                                  ("health", health_command), ("mark", mark_command), ("santa", santa_command),
+                                  ("news", news_command)]:
             application.add_handler(CommandHandler(command, callback, filters=owner))
         application.add_handler(CallbackQueryHandler(broadcast_button, pattern=r"^bc:"))
         application.add_handler(CallbackQueryHandler(mark_button, pattern=r"^mk:"))

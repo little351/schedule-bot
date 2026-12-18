@@ -400,6 +400,30 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .about-tag { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(255, 159, 10, 0.18); color: var(--orange); font-size: 12px; font-weight: 700; margin-bottom: 8px; }
   .about-founder-name { font-size: 24px; font-weight: 800; margin-bottom: 6px; }
 
+  /* --- «Важное»: плитки сверху, ниже «Что нового» --- */
+  .imp-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 22px; }
+  .imp-tile {
+    background: var(--card); color: var(--text); border: none; border-radius: 20px; padding: 14px 4px 12px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    font-family: inherit; font-size: 13px; font-weight: 600;
+  }
+  .imp-tile:active { background: var(--card-pressed); }
+  .imp-tile .menu-icon { width: 46px; height: 46px; border-radius: 14px; }
+  .imp-tile .menu-icon svg { width: 24px; height: 24px; }
+  .news-head { font-size: 20px; margin: 0 2px 10px; }
+  .news-card { background: var(--card); border-radius: 18px; padding: 14px 16px; margin-bottom: 10px; }
+  .news-date { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--hint); margin-bottom: 4px; }
+  .news-new { color: var(--red); font-weight: 700; }
+  .news-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+  .news-text { font-size: 14px; line-height: 1.45; color: var(--hint); }
+  .news-open { background: none; border: none; padding: 0; margin-top: 10px; color: var(--accent); font-family: inherit; font-size: 14px; font-weight: 600; }
+  /* красная точка «новое»: на кнопке нижней панели, на карточке «Другого», в ленте */
+  .new-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  .new-dot[hidden] { display: none; }
+  .tab-btn { position: relative; }
+  .tab-btn .new-dot { position: absolute; top: 2px; left: calc(50% + 8px); width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--card); }
+  .menu-card .new-dot { width: 9px; height: 9px; }
+
   /* --- Вкладка "Другое" --- */
   .status.cache-note { padding: 4px 0 10px; font-size: 13px; }
   .changes-banner {
@@ -937,14 +961,28 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
 <div id="importantTab" style="display:none;">
  <div id="importantMain">
   <h1>Важное</h1>
+  <!-- плитки: каждая открывает свой экран с «Назад» (как в «Другом») -->
+  <div class="imp-tiles">
+    <button class="imp-tile" data-pane="paneAboutApp"><span class="menu-icon gray"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span>О приложении</button>
+    <button class="imp-tile" data-pane="paneSupport"><span class="menu-icon red"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg></span>Поддержать</button>
+    <button class="imp-tile" data-pane="aboutPane" id="aboutOpen"><span class="menu-icon blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span>Авторы</button>
+  </div>
+  <h2 class="news-head">Что нового</h2>
+  <div id="newsList"></div>
+ </div>
 
+ <!-- Экран «О приложении» -->
+ <div id="paneAboutApp" class="imp-screen" style="display:none;">
+  <div class="screen-head"><button class="back-btn about-back" aria-label="Назад">‹</button><h1>О приложении</h1></div>
   <div class="info-card">
-    <h2>О приложении</h2>
     <p>Приложение не является официальным сервисом вуза. Расписание берётся с сайта вуза и может содержать неточности или устаревать. Приложение предоставляется «как есть», без каких-либо гарантий. Разработчик не несёт ответственности за любые последствия, связанные с использованием приложения. Для работы бот хранит некоторые данные (группу, имя в Телеграме, заметки) и никому их не передаёт.</p>
   </div>
+ </div>
 
+ <!-- Экран «Поддержать» -->
+ <div id="paneSupport" class="imp-screen" style="display:none;">
+  <div class="screen-head"><button class="back-btn about-back" aria-label="Назад">‹</button><h1>Поддержать</h1></div>
   <div class="info-card">
-    <h2>Поддержать проект</h2>
     <p>Приложение делается и поддерживается одним человеком в свободное время. Если оно тебе полезно — можешь угостить разработчика вкусняшкой, это не обязательно, но приятно 🙂</p>
     <div class="support-details">
       <div>
@@ -954,16 +992,10 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
       <button class="copy-btn" id="copyBtn">Скопировать</button>
     </div>
   </div>
-
-  <button class="menu-card" id="aboutOpen">
-    <span class="menu-icon blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span>
-    <span class="menu-title">Авторы</span>
-    <span class="menu-arrow">›</span>
-  </button>
  </div>
 
  <!-- Экран «Авторы» -->
- <div id="aboutPane" style="display:none;">
+ <div id="aboutPane" class="imp-screen" style="display:none;">
   <div class="screen-head"><button class="back-btn about-back" aria-label="Назад">‹</button><h1>Авторы</h1></div>
   <div class="info-card about-founder">
     <div class="about-avatar">КА</div>
@@ -1108,7 +1140,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   </button>
   <button class="tab-btn" id="tabImportant">
     <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
-    Важное
+    Важное<span class="new-dot" id="importantDot" hidden></span>
   </button>
   <button class="tab-btn" id="tabOther">
     <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg></span>
@@ -1727,16 +1759,17 @@ for (const tab of tabs) {
   });
 }
 
-// --- «Авторы» внизу «Важного»: свой экран с кнопкой «назад» ---
-function showAbout(open) {
-  document.getElementById("importantMain").style.display = open ? "none" : "";
-  document.getElementById("aboutPane").style.display = open ? "" : "none";
+// --- «Важное»: плитки «О приложении», «Поддержать», «Авторы» открывают свои экраны с кнопкой «назад» ---
+function showAbout(id) {  // id экрана «Важного»; null или false - главный экран с плитками и «Что нового»
+  if (id === true) id = "aboutPane";
+  document.getElementById("importantMain").style.display = id ? "none" : "";
+  for (const sc of document.querySelectorAll(".imp-screen")) sc.style.display = sc.id === id ? "" : "none";
   window.scrollTo(0, 0);
   updateBackButton();
 }
-document.getElementById("aboutOpen").addEventListener("click", () => showAbout(true));
-document.querySelector(".about-back").addEventListener("click", () => showAbout(false));
-tabs[1].btn.addEventListener("click", () => showAbout(false));
+for (const tile of document.querySelectorAll(".imp-tile")) tile.addEventListener("click", () => showAbout(tile.dataset.pane));
+for (const back of document.querySelectorAll(".about-back")) back.addEventListener("click", () => showAbout(null));
+tabs[1].btn.addEventListener("click", () => { showAbout(null); openNews(); });
 
 // --- Раздел «Другое»: список пунктов и отдельные экраны с кнопкой «назад» ---
 const otherMenu = document.getElementById("otherMenu");
@@ -1782,7 +1815,7 @@ for (const back of document.querySelectorAll(".back-btn:not(.about-back)")) {
 const isShown = el => el && el.style.display !== "none";
 function backStep() {
   if (isShown(document.getElementById("importantTab"))) {
-    if (isShown(document.getElementById("aboutPane"))) return () => showAbout(false);
+    if ([...document.querySelectorAll(".imp-screen")].some(isShown)) return () => showAbout(null);
     return () => showTab(tabs[0]);
   }
   if (isShown(document.getElementById("otherTab"))) {
@@ -1802,6 +1835,124 @@ if (tg.BackButton) {
   tg.BackButton.onClick(() => { const step = backStep(); if (step) step(); updateBackButton(); });
 }
 updateBackButton();
+
+// --- «Что нового» и красные точки «новое» ---
+// Две части ленты: NEWS ниже (пишутся вместе с кодом, в PR с заметной пользователю правкой) и новости владельца
+// из бота (/news, приходят с /api/news из памяти сервера). Что человек уже видел, помнит только этот телефон
+// (localStorage), база не трогается. Точка горит только у новостей не старше NEWS_FRESH_DAYS, поэтому новичок
+// не видит десяток точек сразу. id новости не менять: по нему телефон помнит, что её видели.
+// open: куда ведёт «Открыть» и где ещё горит точка: экран «Другого» (paneSession…), "theme" - карточка «Тема»,
+// "schedule" - вкладка «Расписание» (там точки нет).
+const NEWS = [
+  { id: "news-2026-12", at: "2026-12-18", title: "Что нового",
+    text: "Здесь коротко пишем о новом в приложении. Красная точка подскажет, где появилось новое." },
+  { id: "teachers-2026-12", at: "2026-12-16", title: "Кто ведёт пару", open: "schedule",
+    text: "Нажми на пару в расписании: под ней появятся ФИО и должность преподавателя, строка открывает его карточку." },
+  { id: "theme-2026-12", at: "2026-12-16", title: "Тёмная и светлая тема", open: "theme",
+    text: "В «Другом» можно выбрать тёмную или светлую тему, или как в Telegram." },
+  { id: "back-2026-12", at: "2026-12-16", title: "Жест «назад»",
+    text: "На Android жест «назад» возвращает на предыдущий экран, а не сворачивает приложение." },
+  { id: "session-2026-12", at: "2026-12-15", title: "Расписание сессии", open: "paneSession",
+    text: "Зачёты и экзамены видно прямо в расписании, а полный список по датам в «Другом»." },
+  { id: "santa-2026-12", at: "2026-12-05", title: "Тайный Санта", open: "paneSanta",
+    text: "Играй с группой: вступай, пиши пожелания, жеребьёвка по кругу. До 31 января." },
+];
+const NEWS_FRESH_DAYS = 14;
+const NEWS_SHOWN = 10;
+const NEWS_SEEN = "newsSeen";       // id новостей, которые человек уже видел во «Важном»
+const NEWS_CARD = "newsCard:";      // + id: точку на карточке «Другого» уже погасили
+let botNews = [];
+
+function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+function newsAll() {
+  return [...botNews, ...NEWS].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+function newsFresh(n) {
+  const at = new Date(n.at.slice(0, 10) + "T00:00:00");
+  return !isNaN(at) && Date.now() - at.getTime() <= NEWS_FRESH_DAYS * 86400000;
+}
+function newsSeenIds() {
+  try { return new Set(JSON.parse(lsGet(NEWS_SEEN) || "[]")); } catch (e) { return new Set(); }
+}
+// новые на момент открытия приложения: подпись «Новое» держится до конца сеанса, хоть точку уже погасили
+let newsNewIds = null;
+function newsUnseen() {
+  const seen = newsSeenIds();
+  return newsAll().filter(n => newsFresh(n) && !seen.has(n.id));
+}
+function newsCard(open) {
+  if (open === "theme") return document.querySelector(".theme-card");
+  return open && open !== "schedule" ? document.querySelector(`.menu-card[data-screen="${open}"]`) : null;
+}
+function showNewsDots() {
+  if (!newsNewIds) newsNewIds = new Set(newsUnseen().map(n => n.id));
+  document.getElementById("importantDot").hidden = newsUnseen().length === 0;
+  document.querySelectorAll(".menu-card > .new-dot").forEach(d => d.remove());
+  for (const n of newsAll()) {
+    const card = newsCard(n.open);
+    if (!card || !newsFresh(n) || lsGet(NEWS_CARD + n.id) === "1" || card.querySelector(".new-dot")) continue;
+    const dot = document.createElement("span");
+    dot.className = "new-dot";
+    card.insertBefore(dot, card.querySelector(".menu-arrow, .theme-seg"));
+  }
+}
+function markNewsCard(open) {
+  for (const n of newsAll()) if (n.open === open) lsSet(NEWS_CARD + n.id, "1");
+  showNewsDots();
+}
+function openNews() {  // открыли «Важное»: показать ленту, все новости считаются увиденными
+  renderNews();
+  const ids = newsAll().slice(0, 50).map(n => n.id);
+  lsSet(NEWS_SEEN, JSON.stringify(ids));
+  showNewsDots();
+}
+function newsDate(at) { return `${at.slice(8, 10)}.${at.slice(5, 7)}`; }
+function renderNews() {
+  if (!newsNewIds) newsNewIds = new Set(newsUnseen().map(n => n.id));
+  const list = document.getElementById("newsList");
+  list.innerHTML = "";
+  for (const n of newsAll().slice(0, NEWS_SHOWN)) {
+    const card = document.createElement("div");
+    card.className = "news-card";
+    const isNew = newsNewIds.has(n.id);
+    card.innerHTML = `<div class="news-date">${isNew ? '<span class="new-dot"></span><span class="news-new">Новое</span> ·' : ""} ${esc(newsDate(n.at))}</div>`
+      + `<div class="news-title">${esc(n.title)}</div>` + (n.text ? `<div class="news-text">${esc(n.text)}</div>` : "");
+    const target = newsCard(n.open);
+    if (n.open === "schedule" || (target && !target.hidden)) {
+      const go = document.createElement("button");
+      go.className = "news-open";
+      go.textContent = "Открыть ›";
+      go.addEventListener("click", () => openNewsTarget(n.open));
+      card.appendChild(go);
+    }
+    list.appendChild(card);
+  }
+}
+function openNewsTarget(open) {
+  if (open === "schedule") { showTab(tabs[0]); return; }
+  showTab(tabs[2]);
+  if (open === "theme") { showOther(null); markNewsCard("theme"); return; }
+  const card = newsCard(open);
+  if (card) card.click();  // как нажатие на карточку: тот же экран, загрузка и гашение точки
+}
+for (const card of document.querySelectorAll(".menu-card[data-screen]")) {
+  card.addEventListener("click", () => markNewsCard(card.dataset.screen));
+}
+document.querySelectorAll("#themeSeg button").forEach(b => b.addEventListener("click", () => markNewsCard("theme")));
+async function loadBotNews() {  // новости из бота; без сети лента просто без них
+  try {
+    const res = await fetch("/api/news");
+    if (!res.ok) return;
+    const data = await res.json();
+    botNews = (data.items || []).filter(n => n && n.id && n.title && typeof n.at === "string");
+  } catch (e) { return; }
+  if (newsNewIds) for (const n of newsUnseen()) newsNewIds.add(n.id);  // подписи «Новое» у прежних не теряем
+  showNewsDots();
+  if (isShown(document.getElementById("importantTab"))) openNews();
+}
+showNewsDots();
+loadBotNews();
 
 // --- Карта вуза: бот присылает схему в чат, мини-апп закрывается ---
 const mapBtn = document.getElementById("mapBtn");

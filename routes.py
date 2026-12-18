@@ -22,6 +22,7 @@ from database import db_session
 from formatting import trim_trailing_empty
 import exams
 import lms_sync
+import news
 import santa
 from telegram_auth import MAX_AGE_SECONDS, READ_MAX_AGE_SECONDS, validate_init_data
 
@@ -331,6 +332,12 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
             if slots:
                 days_out.append({"day": day_name, "slots": slots})
         return {"group": group.name, "program": group.program, "week_sheet": week_sheet, "days": days_out}
+
+    @router.get("/news")
+    def get_news():
+        """Новости владельца из бота (/news) для «Что нового»: из памяти, база не читается. Подпись не нужна,
+        новости одни на всех."""
+        return {"items": news.load(conn)}
 
     @router.get("/teachers")
     def teachers():
