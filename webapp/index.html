@@ -36,7 +36,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-orange: #ffb340;
     --icon-green: #4cd964;
     --icon-purple: #c77dff;
-    --santa-field: rgba(0, 0, 0, 0.25);
+    --santa-field: rgba(0, 0, 0, 0.3);
+    --santa-hl: #2a171d;      /* «Ты даришь»: ровный красноватый фон вместо градиента */
+    --santa-hl-border: rgba(255, 90, 122, 0.45);
     --fab-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
     color-scheme: dark;       /* системные поля (выбор даты, списки) тоже тёмные */
   }
@@ -46,7 +48,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --card: #ffffff;
     --card-pressed: #e5e5ea;
     --text: #000000;
-    --hint: #8a8a8e;
+    --hint: #6e6e73;         /* светлая: темнее системного #8a8a8e, на белом подписи были бледными */
     --accent: #007aff;
     --border: #d1d1d6;
     --weekend: #c0504a;
@@ -59,7 +61,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-orange: #f08a00;
     --icon-green: #28a745;
     --icon-purple: #a347d6;
-    --santa-field: rgba(255, 255, 255, 0.7);
+    --santa-field: #ffffff;
+    --santa-hl: #ffdce5;
+    --santa-hl-border: #ff7a98;
     --fab-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     color-scheme: light;
   }
@@ -218,6 +222,8 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .lt-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: none; color: var(--text);
             text-align: left; padding: 6px 0; font: inherit; }
   .lt-row + .lt-row { border-top: 1px solid var(--card-pressed); }
+  .lt-icon { flex: 0 0 auto; display: flex; color: var(--icon-blue); }
+  .lt-icon svg { width: 20px; height: 20px; }
   .lt-body { flex: 1; min-width: 0; }
   .lt-name { font-size: 15px; font-weight: 600; word-break: break-word; }
   .lt-meta { font-size: 13px; color: var(--hint); margin-top: 2px; }
@@ -724,13 +730,24 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .santa-btn:disabled { opacity: 0.5; }
   .santa-btn.ghost { background: var(--card-pressed); color: var(--text); }
   .santa-btn.danger { background: none; color: var(--red); font-weight: 500; }
-  .santa-target { text-align: center; background: linear-gradient(135deg, rgba(255, 55, 95, 0.22), rgba(255, 159, 10, 0.16)); }
+  /* «Ты даришь»: выделена ровным красноватым фоном с рамкой и иконкой подарка (полупрозрачный градиент в светлой теме был грязно-розовым) */
+  .santa-target { text-align: center; padding-top: 20px; background: var(--santa-hl); box-shadow: inset 0 0 0 2px var(--santa-hl-border); }
+  .santa-target .menu-icon { background: var(--santa-field); }
+  .santa-target .santa-kicker { color: var(--icon-red); }
+  .santa-target .menu-icon { margin: 0 auto 10px; }
+  .santa-kicker { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: 0.04em; }
   .santa-target .santa-who { font-size: 24px; font-weight: 800; margin: 4px 0 12px; word-break: break-word; }
   .santa-target .santa-field { text-align: left; background: var(--santa-field); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
-  .santa-field b { display: block; font-size: 12px; color: var(--hint); font-weight: 600; margin-bottom: 2px; }
+  .santa-field b { display: block; font-size: 13px; color: var(--hint); font-weight: 600; margin-bottom: 2px; }
   .santa-field div { font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
-  .santa-terms { font-size: 14px; color: var(--hint); line-height: 1.5; }
-  .santa-terms b { color: var(--text); font-weight: 600; }
+  .santa-updated { font-size: 12px; color: var(--hint); margin-top: 10px; }
+  /* условия игры строками «Группа / Бюджет / Обмен», а не одной фразой с переносом посреди значения */
+  .santa-terms { font-size: 15px; }
+  .santa-terms > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0;
+                       border-top: 1px solid var(--border); }
+  .santa-terms > div:first-child { border-top: none; padding-top: 0; }
+  .santa-terms span { color: var(--hint); flex: none; }
+  .santa-terms b { font-weight: 600; text-align: right; word-break: break-word; }
   .santa-member { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 15px; }
   .santa-member:first-of-type { border-top: none; }
   .santa-member span { flex: 1; word-break: break-word; }
@@ -740,6 +757,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .santa-at-big { display: block; margin: -6px auto 12px; font-size: 16px; font-weight: 600; }
   .santa-error { color: var(--red); font-size: 13px; margin-top: 8px; min-height: 0; }
   .santa-ok { color: var(--green); font-size: 13px; margin-top: 8px; }
+  .santa-card label.santa-row { display: flex; color: var(--text); font-size: 14px; }
   .santa-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
   .santa-row input[type=checkbox] { width: 20px; height: 20px; flex: none; }
 
@@ -1553,7 +1571,7 @@ function teachersBlock(teachers) {
     row.className = "lt-row";
     const meta = t.name ? (t.position || "")
                         : "Полного ФИО нет в списке преподавателей вуза";
-    row.innerHTML = `<span>👤</span><div class="lt-body"><div class="lt-name">${esc(t.name || t.short)}</div>
+    row.innerHTML = `<span class="lt-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><div class="lt-body"><div class="lt-name">${esc(t.name || t.short)}</div>
         <div class="lt-meta">${esc(meta)}</div></div>${t.name && t.id ? '<span class="menu-arrow">›</span>' : ""}`;
     if (t.name && t.id) row.addEventListener("click", (e) => { e.stopPropagation(); openTeacherById(t.id); });
     box.appendChild(row);
@@ -2507,10 +2525,11 @@ function santaDate(iso) {
 }
 
 function santaTerms(g) {
-  const parts = [`Группа <b>${esc(g.group)}</b>`];
-  if (g.budget) parts.push(`бюджет <b>${esc(g.budget)}</b>`);
-  if (g.exchange_date) parts.push(`обмен <b>${santaDate(g.exchange_date)}</b>`);
-  return `<div class="santa-terms">${parts.join(", ")}</div>`;
+  const row = (name, value) => `<div><span>${name}</span><b>${value}</b></div>`;
+  const rows = [row("Группа", esc(g.group))];
+  if (g.budget) rows.push(row("Бюджет", esc(g.budget)));
+  if (g.exchange_date) rows.push(row("Обмен", santaDate(g.exchange_date)));
+  return `<div class="santa-terms">${rows.join("")}</div>`;
 }
 
 // @username из Telegram: нажатие открывает чат с человеком
@@ -2545,7 +2564,7 @@ function renderSanta() {
     }
   } else if (!g.member) {
     html = `<div class="santa-card"><h2>🎅 В группе идёт Тайный Санта</h2>${santaTerms(g)}
-      <p style="margin-top:8px">Участников: ${g.count}.${g.status === "drawn" ? " Жеребьёвка уже прошла." : ""}</p>` +
+      <p style="margin-top:10px">Участников: ${g.count}.${g.status === "drawn" ? " Жеребьёвка уже прошла." : ""}</p>` +
       (g.can_join ? `<label>Как тебя зовут в группе</label>
         <input id="santaName" maxlength="40" value="${esc((g.my && g.my.name) || myTelegramName())}">
         <button class="santa-btn" data-santa="join">Я играю</button>`
@@ -2553,16 +2572,17 @@ function renderSanta() {
   } else {
     if (g.target) {
       const t = g.target;
-      html += `<div class="santa-card santa-target"><div class="santa-terms">Ты даришь</div>
+      html += `<div class="santa-card santa-target"><span class="menu-icon red"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8"/><path d="M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/></svg></span>
+        <div class="santa-kicker">Ты даришь</div>
         <div class="santa-who">${esc(t.name)}</div>${santaUser(t.username)}
         <div class="santa-field"><b>Пожелания</b><div>${esc(t.wishes) || "пока не написал(а)"}</div></div>
         <div class="santa-field"><b>Не дарить</b><div>${esc(t.stoplist) || "ничего не указано"}</div></div>
-        ${t.updated_at ? `<div class="santa-terms" style="margin-top:8px;font-size:12px">карточка обновлена ${santaDate(t.updated_at.slice(0, 10))}</div>` : ""}
+        ${t.updated_at ? `<div class="santa-updated">карточка обновлена ${santaDate(t.updated_at.slice(0, 10))}</div>` : ""}
         </div>`;
     }
     html += `<div class="santa-card">${santaTerms(g)}`;
     if (g.status === "open") {
-      html += `<p style="margin-top:8px">Ждём жеребьёвку. Участников: ${g.count}.</p>`;
+      html += `<p style="margin-top:10px">Ждём жеребьёвку. Участников: ${g.count}.</p>`;
       if (g.organizer) {
         html += `<button class="santa-btn" data-santa="draw" ${g.count < g.min_players ? "disabled" : ""}>Провести жеребьёвку</button>
           ${g.count < g.min_players ? `<p style="margin-top:8px">Нужно хотя бы ${g.min_players} участника.</p>` : ""}`;
