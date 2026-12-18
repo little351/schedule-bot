@@ -61,7 +61,7 @@ def test_santa_fab_follows_theme():
 def test_santa_target_card_follows_theme():
     # «Ты даришь» в светлой теме была грязно-розовой из-за полупрозрачного градиента поверх белого фона
     css = re.search(r"\.santa-target \{(.*?)\}", PAGE, re.S).group(1)
-    assert "gradient" not in css and "rgba" not in css
+    assert "gradient" not in css and "rgba" not in css and "var(--santa-hl)" in css
     # условия игры строками, а не одной фразой, которая рвалась посреди «От 500 / рублей»
     terms = re.search(r"function santaTerms\(g\) \{(.*?)\n\}", PAGE, re.S).group(1)
     assert 'join("")' in terms and 'join(", ")' not in terms

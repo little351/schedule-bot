@@ -36,7 +36,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-orange: #ffb340;
     --icon-green: #4cd964;
     --icon-purple: #c77dff;
-    --santa-field: rgba(255, 255, 255, 0.06);
+    --santa-field: rgba(0, 0, 0, 0.3);
+    --santa-hl: #2a171d;      /* «Ты даришь»: ровный красноватый фон вместо градиента */
+    --santa-hl-border: rgba(255, 90, 122, 0.45);
     --fab-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
     color-scheme: dark;       /* системные поля (выбор даты, списки) тоже тёмные */
   }
@@ -59,7 +61,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --icon-orange: #f08a00;
     --icon-green: #28a745;
     --icon-purple: #a347d6;
-    --santa-field: #f2f2f7;
+    --santa-field: #ffffff;
+    --santa-hl: #fff0f3;
+    --santa-hl-border: rgba(255, 45, 85, 0.35);
     --fab-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     color-scheme: light;
   }
@@ -726,8 +730,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .santa-btn:disabled { opacity: 0.5; }
   .santa-btn.ghost { background: var(--card-pressed); color: var(--text); }
   .santa-btn.danger { background: none; color: var(--red); font-weight: 500; }
-  /* «Ты даришь»: обычная карточка темы с иконкой подарка (полупрозрачный градиент в светлой теме был грязно-розовым) */
-  .santa-target { text-align: center; padding-top: 20px; }
+  /* «Ты даришь»: выделена ровным красноватым фоном с рамкой и иконкой подарка (полупрозрачный градиент в светлой теме был грязно-розовым) */
+  .santa-target { text-align: center; padding-top: 20px; background: var(--santa-hl); box-shadow: inset 0 0 0 1.5px var(--santa-hl-border); }
+  .santa-target .menu-icon { background: var(--santa-field); }
   .santa-target .menu-icon { margin: 0 auto 10px; }
   .santa-kicker { font-size: 13px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: 0.04em; }
   .santa-target .santa-who { font-size: 24px; font-weight: 800; margin: 4px 0 12px; word-break: break-word; }
