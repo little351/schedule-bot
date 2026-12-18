@@ -125,3 +125,17 @@ def test_dots_wired():
     assert "NEWS_FRESH_DAYS" in PAGE and "localStorage" in PAGE
     # жест «назад» с экранов «Важного» ведёт к плиткам
     assert '.querySelectorAll(".imp-screen")].some(isShown)) return () => showAbout(null)' in PAGE
+
+
+def test_tile_labels_never_wrap():
+    # на скриншоте Артёма «О приложении» переносилось на две строки: подпись в одну строку, шрифт подгоняет fitTileLabels
+    css = re.search(r"\.imp-label \{(.*?)\}", PAGE, re.S).group(1)
+    assert "white-space: nowrap" in css
+    assert "repeat(3, minmax(0, 1fr))" in PAGE  # иначе nowrap растягивает плитки за край экрана
+    assert PAGE.count('class="imp-label"') == 3
+    assert "function fitTileLabels()" in PAGE and 'addEventListener("resize", fitTileLabels)' in PAGE
+
+
+def test_about_text_bright_and_large():
+    css = re.search(r"#paneAboutApp \.info-card p \{(.*?)\}", PAGE, re.S).group(1)
+    assert "color: var(--text)" in css and "font-size: 16px" in css
