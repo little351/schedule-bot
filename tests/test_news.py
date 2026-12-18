@@ -139,3 +139,10 @@ def test_tile_labels_never_wrap():
 def test_about_text_bright_and_large():
     css = re.search(r"#paneAboutApp \.info-card p \{(.*?)\}", PAGE, re.S).group(1)
     assert "color: var(--text)" in css and "font-size: 16px" in css
+
+
+def test_other_tab_has_dot_for_cards_inside():
+    # Артём: точка должна быть и на кнопке «Другое», иначе точки на карточках внутри никто не увидит
+    tab = re.search(r'<button class="tab-btn" id="tabOther">(.*?)</button>', PAGE, re.S).group(1)
+    assert 'id="otherDot"' in tab
+    assert 'getElementById("otherDot").hidden' in PAGE
