@@ -195,6 +195,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     color: var(--accent);
     font: inherit;
     font-weight: 600;
+    white-space: nowrap;
   }
 
   /* зачёт, экзамен, защита курсовой: красная карточка среди пар; консультация серая */
@@ -671,6 +672,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     font-size: 17px;
     font-weight: 600;
   }
+  .rand-btn { scroll-margin-bottom: 96px; }  /* над нижней панелью вкладок */
   .rand-btn:disabled { opacity: 0.5; }
   .confetti {
     position: absolute;
@@ -983,7 +985,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     <div class="status">Загрузка...</div>
   </div>
   <div class="updated-note" id="updatedNote"></div>
-  <div class="donation">Угости создателя чем-нибудь вкусным → <button class="phone-copy" id="phoneCopy">+79995567597</button> (перевод по СБП)</div>
+  <div class="donation">Угости создателя чем-нибудь вкусным → <button class="phone-copy" id="phoneCopy">+7 999 556 75 97</button> (перевод по СБП)</div>
 </div>
 
 <div id="importantTab" style="display:none;">
@@ -1016,7 +1018,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     <p>Приложение делается и поддерживается одним человеком в свободное время. Если оно тебе полезно — можешь угостить разработчика вкусняшкой, это не обязательно, но приятно 🙂</p>
     <div class="support-details">
       <div>
-        <div class="support-number">8 999 556 75 97</div>
+        <div class="support-number">+7 999 556 75 97</div>
         <div class="support-bank">Т-Банк, перевод по СБП</div>
       </div>
       <button class="copy-btn" id="copyBtn">Скопировать</button>
@@ -1543,7 +1545,7 @@ function renderLessons(container, lessons, note, key = null) {
   }
   shownLessons = lessons;
   // teachers есть только в ответах нового сервера: у старых сохранённых дней карточка не раскрывается
-  container.innerHTML = head + lessons.map((lesson, i) => lesson.exam ? examCard(lesson.time_start, lesson.exam) : `
+  container.innerHTML = head + lessons.map((lesson, i) => lesson.exam ? examCard(lesson.time_start, lesson.exam, i, lesson.teachers) : `
       <div class="lesson-card${Array.isArray(lesson.teachers) ? " tappable" : ""}" data-i="${i}">
         <div class="lesson-body">
           <div class="lesson-top">
@@ -1612,17 +1614,20 @@ async function openTeacherById(id) {
   }
 }
 
-// зачёт, экзамен или консультация карточкой: у них известно только время начала
-function examCard(time, e) {
+// зачёт, экзамен или консультация карточкой: у них известно только время начала.
+// В дне (i и teachers есть) карточка раскрывается с преподавателем, как пара.
+function examCard(time, e, i, teachers) {
   const consult = !e.test ? " consult" : "";
   const meta = [e.room, e.teacher].filter(Boolean).join(" · ");
+  const tap = Array.isArray(teachers) && teachers.length;
   return `
-      <div class="lesson-card exam${consult}">
+      <div class="lesson-card exam${consult}${tap ? " tappable" : ""}"${tap ? ` data-i="${i}"` : ""}>
         <div class="lesson-body">
           <div class="lesson-top">
             <div class="lesson-time">${esc(time)}</div>
             <div class="lesson-subject"><span class="exam-badge ${esc(e.kind || "")}">${esc(e.badge)}</span><br>${esc(e.subject)}
               ${meta ? `<div class="exam-meta">${esc(meta)}</div>` : ""}</div>
+            ${tap ? '<div class="lesson-more">▾</div>' : ""}
           </div>
         </div>
       </div>`;
@@ -1892,6 +1897,8 @@ updateBackButton();
 // open: куда ведёт «Открыть» и где ещё горит точка: экран «Другого» (paneSession…), "theme" - карточка «Тема»,
 // "schedule" - вкладка «Расписание» (там точки нет).
 const NEWS = [
+  { id: "fixes-2026-12-19", at: "2026-12-19", title: "Мелкие улучшения", open: "paneTeachers",
+    text: "Преподавателя можно искать как удобно: «Громов В.А.» или «Василий Громов». Зачёт в расписании раскрывается с преподавателем, как пара. В чате с ботом можно просто написать дату, например 28.12." },
   { id: "chat-tidy-2026-12", at: "2026-12-19", title: "Аккуратнее в чате",
     text: "В расписании недели в чате больше нет пустых строк «—» вместо пар, а кнопка «Открыть в приложении» есть под каждой неделей." },
   { id: "news-2026-12", at: "2026-12-18", title: "Что нового",
@@ -2045,6 +2052,22 @@ function telHref(phone) {
 
 // «ё» и «е» в поиске одинаковы: «семенов» находит «Семёнова»
 const searchText = (s) => (s || "").toLowerCase().replace(/ё/g, "е");
+// ФИО подходит, если каждое слово запроса - начало своего слова ФИО, в любом порядке:
+// «Громов В.А.», «Василий Громов», «громов ва» (инициалы слитно). Кусок из середины фамилии тоже находится.
+function nameMatches(name, q) {
+  const full = searchText(name);
+  if (full.includes(q)) return true;
+  const words = full.split(/[\s\-]+/).filter(Boolean);
+  const used = new Set();
+  const take = (p) => {
+    const i = words.findIndex((w, j) => !used.has(j) && w.startsWith(p));
+    if (i < 0) return false;
+    used.add(i);
+    return true;
+  };
+  return q.split(/[\s.,\-]+/).filter(Boolean).every((p) =>
+    take(p) || (p.length <= 3 && [...p].every(take)));
+}
 function renderTeachers() {
   const q = searchText(teacherSearch.value.trim());
   teachersList.textContent = "";
@@ -2052,7 +2075,7 @@ function renderTeachers() {
   for (const dept of teacherDepartments) {
     // кафедра подходит под запрос - показываем всех её сотрудников, иначе ищем по ФИО
     const deptMatch = q && searchText(dept.name).includes(q);
-    const people = (dept.teachers || []).filter((t) => !q || deptMatch || searchText(t.name).includes(q));
+    const people = (dept.teachers || []).filter((t) => !q || deptMatch || nameMatches(t.name, q));
     if (!people.length) continue;
     const title = document.createElement("div");
     title.className = "dept-title";
@@ -2271,6 +2294,7 @@ noteDue.addEventListener("input", () => {
   noteDue.classList.remove("bad");
   noteError.textContent = "";
 });
+for (const el of [noteSubject, noteText]) el.addEventListener("input", () => { if (!noteDue.classList.contains("bad")) noteError.textContent = ""; });
 const noteAdd = document.getElementById("noteAdd");
 let notesLoaded = false;
 
@@ -2290,7 +2314,8 @@ function dueInfo(due) {
   const target = new Date(y, m - 1, d);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const diff = Math.round((target - today) / 86400000);
-  const label = `${pad2(d)}.${pad2(m)}`;
+  // год пишется, только если он не текущий: «до 10.12.2027»
+  const label = `${pad2(d)}.${pad2(m)}` + (y !== today.getFullYear() ? `.${y}` : "");
   if (diff < 0) return { text: `просрочено, было до ${label}`, cls: "late" };
   if (diff === 0) return { text: "сегодня", cls: "soon" };
   if (diff === 1) return { text: "завтра", cls: "soon" };
@@ -2385,7 +2410,10 @@ async function loadNotes() {
 }
 
 noteAdd.addEventListener("click", async () => {
-  if (!noteSubject.value.trim() && !noteText.value.trim()) return;
+  if (!noteSubject.value.trim() && !noteText.value.trim()) {
+    noteError.textContent = "Напиши предмет или текст заметки";
+    return;
+  }
   const due = parseDueInput(noteDue.value);
   if (due === undefined) {
     noteDue.classList.add("bad");
@@ -2440,6 +2468,8 @@ function randomUnit() {
 randEl.gear.addEventListener("click", () => {
   const open = randEl.settings.classList.toggle("open");
   randEl.gear.classList.toggle("open", open);
+  // настройки сдвигают кнопку «Бросить» вниз, под панель вкладок: докручиваем, чтобы её было видно
+  if (open) randEl.btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
 });
 randEl.titleInput.addEventListener("input", () => {
   rand.title = randEl.titleInput.value.trim();
@@ -2762,7 +2792,7 @@ document.getElementById("santaMenu").hidden = !santaSeason();
 showSantaFab();
 
 // --- Копирование номера для перевода по СБП ---
-const PHONE_NUMBER = "89995567597";
+const PHONE_NUMBER = "+79995567597";  // показывается как «+7 999 556 75 97» в обоих местах
 async function copyPhone() {
   try {
     await navigator.clipboard.writeText(PHONE_NUMBER);
@@ -2791,7 +2821,7 @@ document.getElementById("phoneCopy").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   await copyPhone();
   btn.textContent = "скопировано";
-  setTimeout(() => { btn.textContent = "+79995567597"; }, 1500);
+  setTimeout(() => { btn.textContent = "+7 999 556 75 97"; }, 1500);
 });
 
 // сообщаем серверу о заходе (для учёта пользователей в /users и /stats), результат не важен

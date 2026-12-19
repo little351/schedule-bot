@@ -47,8 +47,48 @@ def test_date_without_year_leap_day_and_no_strptime_warning(monkeypatch):
         assert bot.parse_input_date(" 05.10.2026 ") == datetime(2026, 10, 5)
     monkeypatch.setattr(bot, "now_local", lambda: datetime(2027, 2, 20, 12, 0))
     assert bot.parse_input_date("29.02") == datetime(2028, 2, 29)  # ближайший високосный
-    for bad in ("31.04", "32.01", "05.13", "29.02.2027", "5", "05.10.2026x", "05/10"):
+    for bad in ("31.04", "32.01", "05.13", "29.02.2027", "5", "05.10.2026x", "05 10"):
         assert bot.parse_input_date(bad) is None
+    # через / и -, словом: так тоже пишут
+    assert bot.parse_input_date("05/10") == datetime(2026, 10, 5)
+    assert bot.parse_input_date("05-10-2026") == datetime(2026, 10, 5)
+    assert bot.parse_input_date("5 октября") == datetime(2026, 10, 5)
+    assert bot.parse_input_date("5 Октября 2026") == datetime(2026, 10, 5)
+    assert bot.parse_input_date("5 октябрь") is None
+    assert bot.looks_like_date("31.04") and not bot.looks_like_date("99")
+    assert bot.bad_date_text("31.04").startswith("Такой даты нет")
+    assert bot.bad_date_text("завтра").startswith("Не понял дату")
+
+
+def test_plain_date_and_unknown_group_in_chat(monkeypatch):
+    """«28.12» без кнопки «По дате» отвечало «Не понял»; «99» - тоже, хотя это явно номер группы."""
+    import asyncio
+    from types import SimpleNamespace
+    os.environ.setdefault("BOT_TOKEN", "123:abc")
+    import bot
+    calls = []
+
+    async def fake_weekdate(update, context):
+        calls.append(list(context.args))
+    monkeypatch.setattr(bot, "weekdate", fake_weekdate)
+    monkeypatch.setattr(bot, "find_groups", lambda conn, text: [])
+    monkeypatch.setattr(bot, "keyboard_for", lambda update: None)
+
+    def send(text):
+        sent = []
+
+        async def reply_text(t, **kw):
+            sent.append(t)
+        message = SimpleNamespace(text=text, chat=SimpleNamespace(type="private"), reply_text=reply_text)
+        update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=1), effective_chat=message.chat)
+        asyncio.run(bot.handle_message(update, SimpleNamespace(args=[], user_data={}, bot_data={})))
+        return sent
+
+    assert send("28.12") == [] and calls[-1] == ["28.12"]
+    assert send("31.04") == [] and calls[-1] == ["31.04"]  # weekdate сам ответит «такой даты нет»
+    assert send("99")[0].startswith("Группу «99» не нашёл")
+    assert send("Т1-99-26")[0].startswith("Группу «Т1-99-26» не нашёл")
+    assert send("привет")[0].startswith("Не понял.")
 
 
 def test_edited_messages_are_ignored(monkeypatch):

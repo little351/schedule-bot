@@ -116,7 +116,7 @@ def test_important_tab_layout():
         head = re.search(rf'<div id="{pane}" class="imp-screen"(.*?)</h1>', PAGE, re.S)
         assert head and 'class="back-btn about-back' in head.group(1), pane
     # номер для доната и «Скопировать» остались
-    assert 'id="copyBtn"' in PAGE and "8 999 556 75 97" in PAGE
+    assert 'id="copyBtn"' in PAGE and "+7 999 556 75 97" in PAGE
 
 
 def test_dots_wired():
@@ -146,3 +146,9 @@ def test_other_tab_has_dot_for_cards_inside():
     tab = re.search(r'<button class="tab-btn" id="tabOther">(.*?)</button>', PAGE, re.S).group(1)
     assert 'id="otherDot"' in tab
     assert 'getElementById("otherDot").hidden' in PAGE
+
+
+def test_donate_number_looks_the_same_everywhere():
+    """Номер для перевода был записан по-разному: «8 999 556 75 97» в «Поддержать» и «+79995567597» под расписанием."""
+    assert PAGE.count("+7 999 556 75 97") >= 3  # «Поддержать», под расписанием и после «скопировано»
+    assert "8 999 556 75 97" not in PAGE and ">+79995567597<" not in PAGE

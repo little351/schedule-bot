@@ -73,3 +73,18 @@ def test_day_api_returns_teachers(tmp_path):
     assert lessons[0]["subject"] == "Пр. Философия Москвина Н.В. 437 мбк"  # текст пары не меняется
     assert lessons[0]["teachers"][0]["name"] == "Москвина Нина Викторовна"
     assert lessons[1]["teachers"] == []
+
+
+def test_exam_gets_teacher_too():
+    """Зачёт в дне не раскрывался с преподавателем: теперь teachers ищутся по его полю teacher."""
+    from routes import with_teachers
+    exam = {"time_start": "9:00", "time_end": "", "subject": "Зачёт: Философия",
+            "exam": {"kind": "z", "badge": "Зачёт", "test": True, "subject": "Философия", "room": "437",
+                     "teacher": "Москвина Н.В."}}
+    lesson = {"time_start": "8.50", "time_end": "10.20", "subject": "Л. Право Москвина Н.В."}
+    got = with_teachers([exam, lesson])
+    assert got[0]["teachers"][0]["name"] == "Москвина Нина Викторовна"
+    assert got[0]["exam"] == exam["exam"] and got[0]["subject"] == exam["subject"]
+    assert got[1]["teachers"][0]["name"] == "Москвина Нина Викторовна"
+    no_teacher = {**exam, "exam": {**exam["exam"], "teacher": ""}}
+    assert with_teachers([no_teacher])[0]["teachers"] == []
