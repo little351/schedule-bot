@@ -60,13 +60,10 @@ def format_week_text(group_name, week_sheet, grid, exams=None, week_title=None):
             continue
         lines.append(f"*{day}:*")
         entries = []  # (минуты начала, порядок, строка): зачёт встаёт между парами по времени
-        exam_starts = [_minutes(e["time"]) for e in day_exams]
         for t, subj in zip(TIME_SLOTS, trimmed or []):
-            display_time = escape_md(t.replace(".", ":"))
-            start, end = _minutes(t), _minutes(t.split("-")[-1])
-            if not subj and any(start <= m < end for m in exam_starts):
-                continue  # пустая пара, на месте которой зачёт: строка «14:50-16:20 —» только мешала бы
-            entries.append((start, 0, f"*{display_time}* — {escape_md(subj)}" if subj else f"*{display_time}* —"))
+            if not subj:
+                continue  # пустые пары не пишем (как в мини-аппе): окно и так видно по времени
+            entries.append((_minutes(t), 0, f"*{escape_md(t.replace('.', ':'))}* — {escape_md(subj)}"))
         for event in day_exams:
             entries.append((_minutes(event["time"]), 1, exam_line(event)))
         lines.extend(line for _, _, line in sorted(entries, key=lambda e: (e[0], e[1])))

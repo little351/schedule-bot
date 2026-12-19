@@ -162,11 +162,11 @@ def test_week_text_puts_exams_between_lessons():
              "subject": "Физическая культура и спорт", "room": "516 мбк", "teacher": "Козлова В.В."}
     text = format_week_text("10 группа", "14.12", grid, [event])
     wednesday = text.split("*Среда:*")[1].strip().splitlines()
-    assert wednesday[1].startswith("*10:40\\-12:10* — Пр")
-    assert wednesday[2] == "*13:00\\-14:30* —"
-    # пустая пара 14:50-16:20 уступает место зачёту
-    assert wednesday[3].startswith("*14:50* — 🔵 *ЗАЧЁТ* Физическая культура и спорт \\(516 мбк")
-    assert wednesday[4].startswith("*16:40\\-18:10* — Л")
+    # пустые пары (8:50, 13:00) не пишутся строкой «—», зачёт встаёт между парами по времени
+    assert wednesday[0].startswith("*10:40\\-12:10* — Пр")
+    assert wednesday[1].startswith("*14:50* — 🔵 *ЗАЧЁТ* Физическая культура и спорт \\(516 мбк")
+    assert wednesday[2].startswith("*16:40\\-18:10* — Л")
+    assert not any(line.endswith("—") for line in text.splitlines())
     # неделя без пар, только зачёты
     only = format_week_text("10 группа", None, None, [event], "Неделя с 14.12")
     assert "Неделя с 14\\.12" in only and "*Среда:*" in only
@@ -259,6 +259,39 @@ def test_bot_session_button_and_week(conn, monkeypatch):
     update, context, sent = make(8, "/exams")
     asyncio.run(bot.session_command(update, context))
     assert sent[-1][0].startswith("Расписания сессии для твоей группы пока нет")
+
+
+def test_week_gets_app_button_even_when_keyboard_changes(conn, monkeypatch):
+    """После перезапуска первый ответ меняет клавиатуру, и кнопка «Открыть в приложении» пропадала:
+    теперь она дописывается правкой сообщения, а если Telegram откажет, ответ всё равно уходит."""
+    import bot
+    from telegram.error import BadRequest
+    from database import set_user_group
+    monkeypatch.setattr(bot, "conn", conn)
+    monkeypatch.setattr(bot, "_keyboard_session", {})
+    set_user_group(conn, 7, G10)
+    monkeypatch.setattr(bot, "now_local", lambda: datetime(2026, 12, 15, 9, 0))
+    monkeypatch.setattr(exams, "now_local", lambda: datetime(2026, 12, 15, 9, 0))
+
+    for fail in (False, True):
+        bot._keyboard_session.clear()
+        sent, edits = [], []
+
+        async def edit_reply_markup(reply_markup=None):
+            if fail:
+                raise BadRequest("message can't be edited")
+            edits.append(reply_markup)
+
+        async def reply_text(t, **kw):
+            sent.append((t, kw.get("reply_markup")))
+            return SimpleNamespace(edit_reply_markup=edit_reply_markup)
+
+        message = SimpleNamespace(text=bot.KB_WEEK, chat=SimpleNamespace(type="private"), reply_text=reply_text)
+        update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=7), effective_chat=message.chat)
+        asyncio.run(bot.handle_message(update, SimpleNamespace(args=[], user_data={}, bot_data={})))
+        assert bot.KB_SESSION in labels(sent[-1][1])  # клавиатура ушла с расписанием
+        if not fail:
+            assert edits[0].inline_keyboard[0][0].text == "📱 Открыть в приложении"
 
 
 def test_owner_sends_exam_file_to_bot(conn, monkeypatch, tmp_path):

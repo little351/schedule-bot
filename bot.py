@@ -225,6 +225,23 @@ def _courses(catalog):
     return sorted({c["course"] for p in catalog for c in p["courses"]})
 
 
+# длинные названия Telegram обрезает в кнопке посередине («Режиссура театрализ…х представлений»):
+# в кнопке короче, в тексте сообщений и мини-аппе полностью
+PROGRAM_BUTTON_MAX = 42
+SHORT_PROGRAM_NAMES = {
+    "Режиссура театрализованных представлений и праздников": "Режиссура театр. представлений",
+    "Рекреация и спортивно-оздоровительный туризм": "Рекреация и спорт. туризм",
+    "Физическая культура для лиц с отклонениями": "ФК для лиц с отклонениями",
+}
+
+
+def program_button_label(program):
+    label = f"{program['code']} {program['name']}"
+    if len(label) <= PROGRAM_BUTTON_MAX:
+        return label
+    return f"{program['code']} {SHORT_PROGRAM_NAMES.get(program['name'], program['name'])}"
+
+
 def _programs_of_course(catalog, course):
     return [p for p in catalog if any(c["course"] == course for c in p["courses"])]
 
@@ -272,7 +289,7 @@ def picker_screen(step="course", course=None, program=None, level=None):
 
     programs = _programs_of_course(catalog, course)
     if step == "program" and len(programs) > 1:
-        rows = [[InlineKeyboardButton(f"{p['code']} {p['name']}", callback_data=f"p:{course}:{p['code']}")]
+        rows = [[InlineKeyboardButton(program_button_label(p), callback_data=f"p:{course}:{p['code']}")]
                 for p in programs]
         return f"{head}{course} курс. Выбери направление подготовки:", \
             InlineKeyboardMarkup(rows + _back_row("c" + _suffix(level)))
@@ -1316,9 +1333,7 @@ async def _send_week(update, group, week_sheet, not_found_msg, day=None):
     week_text = (format_week_text(group.title, week_sheet, grid, week_exams, title) if week_exams
                  else format_week_text(group.title, week_sheet, grid))
     text = with_donation_note(week_text)
-    # смена клавиатуры важнее кнопки «Открыть в приложении»: у сообщения бывает только одна разметка
-    markup = keyboard_update_for(update) or open_app_markup(update)
-    await update.message.reply_text(text, parse_mode="MarkdownV2", reply_markup=markup)
+    await reply_schedule(update, text, open_app_markup(update))
 
 
 async def session_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1335,8 +1350,21 @@ async def session_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(text, reply_markup=keyboard_update_for(update))
         return
     text = with_donation_note(format_session_text(group.title, events, today))
-    markup = keyboard_update_for(update) or open_app_markup(update, "session")
-    await update.message.reply_text(text, parse_mode="MarkdownV2", reply_markup=markup)
+    await reply_schedule(update, text, open_app_markup(update, "session"))
+
+
+async def reply_schedule(update, text, app_markup):
+    """Расписание с кнопкой «Открыть в приложении». У сообщения одна разметка: если пора сменить клавиатуру
+    (после перезапуска сервера так бывает на первом ответе), она уходит с сообщением, а кнопку дописываем
+    правкой сообщения. Не вышло - остаётся как было раньше, без кнопки."""
+    keyboard = keyboard_update_for(update)
+    message = await update.message.reply_text(text, parse_mode="MarkdownV2", reply_markup=keyboard or app_markup)
+    if keyboard is None or app_markup is None or message is None:
+        return
+    try:
+        await message.edit_reply_markup(reply_markup=app_markup)
+    except TelegramError as e:
+        logger.info("кнопка «Открыть в приложении» не добавилась после смены клавиатуры: %s", e)
 
 
 def open_app_markup(update, src="week"):
