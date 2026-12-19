@@ -271,3 +271,28 @@ def test_week_button_under_group_works(monkeypatch):
     monkeypatch.setattr(bot, "format_week_text", lambda title, w, grid: "текст")
     asyncio.run(bot.on_action(SimpleNamespace(callback_query=query), SimpleNamespace(user_data={})))
     assert sent and sent[0][1]["reply_markup"].inline_keyboard[0][0].text == "📱 Открыть в приложении"
+
+
+def test_program_buttons_are_short_enough_not_to_be_cut(tmp_path):
+    """Telegram обрезал «51.03.05 Режиссура театрализ…х представлений» в кнопке выбора направления."""
+    import gzip
+    import json
+    os.environ.setdefault("BOT_TOKEN", "123:abc")
+    import bot
+    cache = json.load(gzip.open(os.path.join(os.path.dirname(__file__), "..", "data", ".parsed-cache.json.gz")))
+    names = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("program"), str) and isinstance(o.get("program_name"), str):
+                names.add((o["program"], o["program_name"]))
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(cache)
+    assert len(names) > 5
+    for code, name in names:
+        assert len(bot.program_button_label({"code": code, "name": name})) <= bot.PROGRAM_BUTTON_MAX, name
+    assert bot.program_button_label({"code": "49.03.04", "name": "Спорт"}) == "49.03.04 Спорт"
