@@ -127,9 +127,10 @@ def lesson_teachers(subject, departments=None):
 
 
 def with_teachers(lessons):
-    """Пары дня с полем teachers (для показа ФИО по нажатию в мини-аппе); зачёты не трогаются."""
+    """Пары дня с полем teachers (для показа ФИО по нажатию в мини-аппе); у зачёта ищется его поле teacher."""
     departments = load_teachers()
-    return [lesson if lesson.get("exam") else {**lesson, "teachers": lesson_teachers(lesson["subject"], departments)}
+    return [{**lesson, "teachers": lesson_teachers(
+                (lesson["exam"].get("teacher") or "") if lesson.get("exam") else lesson["subject"], departments)}
             for lesson in lessons]
 
 

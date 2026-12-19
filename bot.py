@@ -1243,6 +1243,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await group_command(update, context)
 
 
+# «99», «99 группа», «Т1-04-26»: похоже на группу, которой нет
+GROUP_LIKE_RE = re.compile(r"(\d{1,3}(\s*гр(уппа)?\.?)?|[А-ЯЁA-Z]{1,3}\d?-\d{1,2}(/\d)?-\d{2})", re.IGNORECASE)
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
     telegram_id = update.effective_user.id
@@ -1291,6 +1295,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Такая группа есть на нескольких направлениях, выбери свою:",
             reply_markup=InlineKeyboardMarkup(_group_buttons(matches, per_row=1, with_program=True))
         )
+    elif looks_like_date(text):
+        # дату пишут и без кнопки «По дате»: показываем её неделю (или «такой даты нет»)
+        context.args = [text]
+        await weekdate(update, context)
+    elif GROUP_LIKE_RE.fullmatch(text):
+        await update.message.reply_text(
+            f"Группу «{text}» не нашёл. Выбери кнопками: /group", reply_markup=keyboard_for(update))
     else:
         await update.message.reply_text(
             "Не понял. Нажми кнопку внизу или напиши номер группы. Команды тоже работают: /group, /week, /nweek, "
@@ -1396,14 +1407,38 @@ async def nweek(update: Update, context: ContextTypes.DEFAULT_TYPE):
                      now_local() + timedelta(days=7))
 
 
+MONTHS_GENITIVE = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
+                   "октября", "ноября", "декабря"]
+_DATE_RE = re.compile(r"(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2}|\d{4}))?")
+_WORD_DATE_RE = re.compile(r"(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4}))?(?:\s*г\.?)?")
+
+
+def _date_parts(text):
+    """(день, месяц, год или None) из «05.10», «05/10», «05-10-2026», «5 октября», «5 октября 2026»;
+    None, если это не похоже на дату вообще."""
+    text = text.strip().lower()
+    m = _DATE_RE.fullmatch(text)
+    if m:
+        return int(m.group(1)), int(m.group(2)), m.group(3)
+    m = _WORD_DATE_RE.fullmatch(text)
+    if m and m.group(2) in MONTHS_GENITIVE:
+        return int(m.group(1)), MONTHS_GENITIVE.index(m.group(2)) + 1, m.group(3)
+    return None
+
+
+def looks_like_date(text):
+    """Похоже на дату, даже если такой даты нет (31.04): тогда отвечаем «такой даты нет», а не «не понял»."""
+    return _date_parts(text) is not None
+
+
 def parse_input_date(text):
-    """Дата из «05.10», «05.10.26» или «05.10.2026». Без года - ближайшая к сегодняшнему дню такая дата:
-    в декабре «10.01» - это январь следующего года. Год всегда подставляется явно: strptime без года
-    берёт 1900 (29.02 не разбирается), а в Python 3.15 такой разбор меняется."""
-    m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?", text.strip())
-    if not m:
+    """Дата из «05.10», «05.10.26», «05.10.2026» (можно через / или -) или «5 октября». Без года - ближайшая
+    к сегодняшнему дню такая дата: в декабре «10.01» - это январь следующего года. Год всегда подставляется явно:
+    strptime без года берёт 1900 (29.02 не разбирается), а в Python 3.15 такой разбор меняется."""
+    parts = _date_parts(text)
+    if not parts:
         return None
-    day, month, year = int(m.group(1)), int(m.group(2)), m.group(3)
+    day, month, year = parts
     if year:
         try:
             return datetime(int(year) + (2000 if len(year) == 2 else 0), month, day)
@@ -1430,13 +1465,20 @@ async def weekdate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Укажи дату после команды, например: /weekdate 05.10")
         return
 
-    target_date = parse_input_date(context.args[0])
+    text = " ".join(context.args)
+    target_date = parse_input_date(text)
     if target_date is None:
-        await update.message.reply_text("Не понял дату. Формат: ДД.ММ или ДД.ММ.ГГГГ, например 05.10")
+        await update.message.reply_text(bad_date_text(text))
         return
 
     week_sheet = get_week_sheet_for_date(conn, group, target_date)
     await _send_week(update, group, week_sheet, "Расписание на эту дату не найдено.", target_date)
+
+
+def bad_date_text(text):
+    if looks_like_date(text):  # формат верный, но такого дня нет: 31.04, 29.02 не в високосный год
+        return f"Такой даты нет: {text.strip()}. Проверь число и месяц."
+    return "Не понял дату. Формат: ДД.ММ или ДД.ММ.ГГГГ, например 05.10"
 
 
 async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

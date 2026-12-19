@@ -151,7 +151,28 @@ def test_teacher_search_ignores_yo():
     """Поиск преподавателей: «семенов» находит «Семёнова» (3-4)."""
     page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "index.html"),
                 encoding="utf-8").read()
-    assert 'replace(/ё/g, "е")' in page and "searchText(t.name).includes(q)" in page
+    assert 'replace(/ё/g, "е")' in page and "nameMatches(t.name, q)" in page
+
+
+def test_teacher_search_by_words_and_initials():
+    """Поиск преподавателей находил только кусок ФИО подряд: «Громов В.А.» и «Василий Громов» не находились."""
+    import re
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("нет node")
+    page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapp", "index.html"),
+                encoding="utf-8").read()
+    code = re.search(r"const searchText = .*?\n}\n", page, re.S).group(0)
+    name = "Громов Василий Александрович"
+    cases = {"громов в.а.": True, "Громов В.А.": True, "василий громов": True, "громов ва": True,
+             "ром": True, "гром вас": True, "громов в.б.": False, "петров": False, "вас вас": False}
+    script = code + "".join(
+        f"console.log(nameMatches({name!r}, searchText({q!r}.trim())));" for q in cases)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["true" if v else "false" for v in cases.values()], dict(zip(cases, out))
 
 
 def test_slow_database_does_not_freeze_other_users(monkeypatch):
