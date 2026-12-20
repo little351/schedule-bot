@@ -918,6 +918,29 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .tp-actions a svg { width: 18px; height: 18px; flex: none; }
   .tp-actions .secondary { background: var(--card); color: var(--accent); }
   .tp-hint { text-align: center; color: var(--hint); font-size: 12px; margin-top: 10px; }
+  /* где сейчас пара у преподавателя: по расписанию в памяти сервера, без базы */
+  .tp-now { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+  .tp-now-head { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hint); }
+  .tp-now-head svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+  .tp-now-head.now { color: var(--green); font-weight: 600; }
+  .tp-now-head.now svg { color: var(--green); }
+  .tp-now-room { font-size: 22px; font-weight: 700; margin-top: 6px; line-height: 1.25; word-break: break-word; }
+  .tp-now-room.none { font-size: 15px; font-weight: 400; color: var(--hint); }
+  .tp-now-subject { font-size: 14px; margin-top: 4px; line-height: 1.35; word-break: break-word; }
+  .tp-now-meta { font-size: 13px; color: var(--hint); margin-top: 4px; line-height: 1.35; word-break: break-word; }
+  .tp-now-maybe { font-size: 12px; color: var(--orange); margin-top: 4px; line-height: 1.35; }
+  .tp-now-sub { font-size: 13px; color: var(--hint); margin: 12px 0 2px; }
+  .tp-now-row { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--card-pressed); font-size: 14px; }
+  .tp-now-row .t { flex: 0 0 44px; color: var(--hint); }
+  .tp-now-row .b { flex: 1; min-width: 0; line-height: 1.35; word-break: break-word; }
+  .tp-now-row .r { font-weight: 600; }
+  .tp-now-row .r.none { font-weight: 400; color: var(--hint); }
+  .tp-now-row.done { opacity: 0.5; }
+  .tp-now-note { font-size: 12px; color: var(--hint); margin-top: 10px; line-height: 1.35; }
+  .teacher-now { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hint); margin-top: 4px; }
+  .teacher-now::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--hint); flex: none; }
+  .teacher-now.now { color: var(--green); }
+  .teacher-now.now::before { background: var(--green); }
 
   /* --- Нижняя панель вкладок --- */
   .tab-bar {
@@ -1838,6 +1861,7 @@ for (const card of document.querySelectorAll(".menu-card[data-screen]")) {
     showOther(card.dataset.screen);
     if (card.dataset.screen === "paneNotes" && !notesLoaded) loadNotes();
     if (card.dataset.screen === "paneTeachers" && !teachersLoaded) loadTeachers();
+    if (card.dataset.screen === "paneTeachers") loadTeachersBusy();
     if (card.dataset.screen === "paneSanta") loadSanta();
     if (card.dataset.screen === "paneSession") { renderSession(); loadExams(); }
   });
@@ -1897,6 +1921,8 @@ updateBackButton();
 // open: куда ведёт «Открыть» и где ещё горит точка: экран «Другого» (paneSession…), "theme" - карточка «Тема»,
 // "schedule" - вкладка «Расписание» (там точки нет).
 const NEWS = [
+  { id: "teacher-now-2026-12", at: "2026-12-20", title: "Где сейчас пара у преподавателя", open: "paneTeachers",
+    text: "Найди преподавателя в «Преподавателях»: в списке видно, у кого сейчас пара и в какой аудитории, а в карточке — все его пары на сегодня. Это по расписанию: замены и переносы тут не видны." },
   { id: "fixes-2026-12-19", at: "2026-12-19", title: "Мелкие улучшения", open: "paneTeachers",
     text: "Преподавателя можно искать как удобно: «Громов В.А.» или «Василий Громов». Зачёт в расписании раскрывается с преподавателем, как пара. В чате с ботом можно просто написать дату, например 28.12." },
   { id: "chat-tidy-2026-12", at: "2026-12-19", title: "Аккуратнее в чате",
@@ -2113,6 +2139,13 @@ function renderTeachers() {
       add("teacher-name", t.name);
       if (t.position) add("teacher-position", t.position);
       if (t.about) add("teacher-about", t.about);
+      const busy = t.id && teachersBusy[t.id];
+      if (busy) {
+        // метка «сейчас пара · 216 ауд.к.» прямо в списке: поиск по фамилии сразу показывает, где искать
+        const where = busy.room ? " · " + busy.room : "";
+        add("teacher-now" + (busy.state === "now" ? " now" : ""),
+          (busy.state === "now" ? "Сейчас пара" : "Пара в " + busy.time) + where);
+      }
       card.appendChild(body);
       const arrow = document.createElement("span");
       arrow.className = "menu-arrow";
@@ -2165,6 +2198,7 @@ function openTeacher(t, dept, fromSchedule = false) {
   };
   teacherProfile.appendChild(el("div", "tp-name", t.name));
   if (t.position) teacherProfile.appendChild(el("div", "tp-position", t.position));
+  teacherProfile.appendChild(teacherNowBlock(t));
 
   const lines = [t.name];
   const field = (label, value) => {
@@ -2233,6 +2267,105 @@ function openTeacher(t, dept, fromSchedule = false) {
   teacherProfile.appendChild(row);
   teacherProfile.appendChild(el("div", "tp-hint", "Нажми на любое поле, чтобы скопировать его."));
   showOther("paneTeacher");
+}
+
+// --- Где сейчас пара у преподавателя: /api/teachers/day (сегодня, а если пар больше нет - ближайший день) ---
+// Lucide map-pin
+const ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>';
+let teachersBusy = {};  // id -> {state, time, room}: метки в списке, /api/teachers/now
+let teachersBusyAt = 0;
+let teacherNowToken = 0;  // ответ для прошлой открытой карточки не должен попасть в новую
+
+const SHORT_DAYS = { "Понедельник": "пн", "Вторник": "вт", "Среда": "ср", "Четверг": "чт", "Пятница": "пт", "Суббота": "сб", "Воскресенье": "вс" };
+function nowLine(item) {
+  // «Зачёт · Анатомия человека», группы через запятую
+  return (item.exam ? item.exam.kind_title + " · " : "") + item.subject;
+}
+function teacherNowBlock(t) {
+  const box = document.createElement("div");
+  box.className = "tp-now";
+  const head = document.createElement("div");
+  head.className = "tp-now-head";
+  head.innerHTML = ICON_PIN;  // своя константа с SVG Lucide
+  head.appendChild(document.createTextNode("Ищу пары по расписанию…"));
+  box.appendChild(head);
+  const token = ++teacherNowToken;
+  const q = t.id ? "id=" + encodeURIComponent(t.id) : "name=" + encodeURIComponent(t.name);
+  fetch("/api/teachers/day?" + q).then((res) => {
+    if (!res.ok) throw new Error(String(res.status));
+    return res.json();
+  }).then((data) => {
+    if (token === teacherNowToken) fillTeacherNow(box, data);
+  }).catch(() => {
+    if (token === teacherNowToken) head.lastChild.textContent = "Не удалось узнать, где пары. Попробуй позже.";
+  });
+  return box;
+}
+function fillTeacherNow(box, data) {
+  box.textContent = "";
+  const add = (parent, cls, text) => {
+    const e = document.createElement("div");
+    e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  };
+  const header = (text, now) => {
+    const h = add(box, "tp-now-head" + (now ? " now" : ""));
+    h.innerHTML = ICON_PIN;
+    h.appendChild(document.createTextNode(text));
+  };
+  const main = (item) => {
+    add(box, "tp-now-room" + (item.room ? "" : " none"), item.room || "Аудитория в расписании не указана");
+    add(box, "tp-now-subject", nowLine(item));
+    add(box, "tp-now-meta", [item.time_start + (item.time_end ? "–" + item.time_end : ""), (item.groups_text || item.groups.join(", "))]
+      .filter(Boolean).join(" · "));
+    if (item.maybe) add(box, "tp-now-maybe", `В расписании «${item.short}», а таких преподавателей несколько: возможно, это другой человек.`);
+  };
+  const rows = (items, title) => {
+    if (!items.length) return;
+    add(box, "tp-now-sub", title);
+    for (const item of items) {
+      const row = add(box, "tp-now-row" + (item.state === "done" ? " done" : ""));
+      add(row, "t", item.time_start);
+      const b = add(row, "b");
+      add(b, item.room ? "r" : "r none", item.room || "аудитория не указана");
+      add(b, "", nowLine(item) + " · " + (item.groups_text || item.groups.join(", ")) + (item.maybe ? " (возможно, однофамилец)" : ""));
+    }
+  };
+  const today = data.today || [];
+  const current = today.find((x) => x.state === "now");
+  const next = today.find((x) => x.state === "next");
+  const later = today.filter((x) => x.state === "later");
+  if (current) {
+    header("Сейчас пара", true);
+    main(current);
+    rows(next ? [next, ...later] : later, "Дальше сегодня");
+  } else if (next) {
+    header("Сейчас пары нет. Следующая сегодня в " + next.time_start, false);
+    main(next);
+    rows(later, "Дальше сегодня");
+  } else {
+    header(today.length ? "Сегодня пар больше нет" : "Сегодня пар по расписанию нет", false);
+    if (data.next) {
+      const [y, m, d] = data.next.date.split("-");
+      rows(data.next.items, `Ближайшие: ${SHORT_DAYS[data.next.day_name] || ""} ${d}.${m}`);
+    } else {
+      add(box, "tp-now-meta", "На ближайшую неделю пар в расписании не нашлось.");
+    }
+  }
+  add(box, "tp-now-note", "По расписанию из файлов вуза: замены и переносы тут не видны.");
+}
+async function loadTeachersBusy() {
+  // метки «сейчас пара» в списке; обновляются не чаще раза в минуту
+  if (Date.now() - teachersBusyAt < 60000) return;
+  try {
+    const res = await fetch("/api/teachers/now");
+    if (!res.ok) return;
+    teachersBusy = (await res.json()).teachers || {};
+    teachersBusyAt = Date.now();
+    if (teachersLoaded) renderTeachers();
+  } catch (err) { /* без меток список работает как раньше */ }
 }
 
 async function loadTeachers() {

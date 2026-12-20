@@ -584,6 +584,13 @@ def on_date(group: GroupRef, day):
     return [e for e in for_group(group) if e["date"] == iso]
 
 
+def all_on_date(day):
+    """События всех групп в этот день: [(GroupRef, событие)] (day - date, datetime или 'ГГГГ-ММ-ДД')."""
+    iso = day if isinstance(day, str) else day.strftime("%Y-%m-%d")
+    with _store.lock:
+        return [(g, e) for g, items in _store.by_group.items() for e in items if e["date"] == iso]
+
+
 def in_week(group: GroupRef, day):
     """События группы в неделю (пн-вс), куда попадает день (date, datetime или 'ГГГГ-ММ-ДД')."""
     if isinstance(day, str):

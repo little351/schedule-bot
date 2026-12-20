@@ -344,6 +344,11 @@ def _add_missing_columns(conn, table, columns):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
 
 
+def schedule_version(conn):
+    """Растёт при каждой перезаписи расписания: по нему сбрасываются кеши, собранные из таблицы занятий."""
+    return getattr(conn, "_schedule_version", 0)
+
+
 def save_schedule(conn, records):
     # под одним замком до commit: параллельный запрос не должен увидеть таблицу пустой или наполовину заполненной
     with conn.lock:
@@ -362,6 +367,7 @@ def _replace_schedule(conn, records):
     programs = {r["program"]: r.get("program_name") or r["program"] for r in records}
     conn.executemany("INSERT INTO programs (code, name) VALUES (?, ?)", sorted(programs.items()))
     conn.commit()
+    conn._schedule_version = schedule_version(conn) + 1
 
 
 # --- Память вместо частых обращений к базе ---
@@ -1086,6 +1092,34 @@ def get_week_sheet_for_date(conn, group: GroupRef, target_date):
         if week_start <= target_date < week_start + timedelta(days=7):
             return week_sheet
     return None
+
+
+def get_lessons_on_date(conn, target_date):
+    """Пары всех групп в этот день: [(GroupRef, слот времени, текст пары)]. Неделя каждой группы выбирается так же,
+    как в get_day_lessons (по понедельнику её первой пары), поэтому совпадает с тем, что видит сама группа.
+    Читается только локальная SQLite с расписанием, Neon не трогается."""
+    day_name = WEEKDAY_MAP.get(target_date.weekday())
+    if day_name not in DAYS_ORDER:
+        return []
+    day = datetime(target_date.year, target_date.month, target_date.day)
+    sheets = set()
+    rows = conn.execute(
+        "SELECT program, course, group_name, week_sheet, MIN(date) FROM lessons "
+        "GROUP BY program, course, group_name, week_sheet").fetchall()
+    for program, course, name, week_sheet, min_date in rows:
+        if not min_date or min_date == "None":
+            continue
+        first_lesson = datetime.fromisoformat(min_date)
+        week_start = first_lesson - timedelta(days=first_lesson.weekday())
+        if week_start <= day < week_start + timedelta(days=7):
+            sheets.add((program, course, name, week_sheet))
+    out = []
+    for program, course, name, week_sheet, time_slot, subject in conn.execute(
+            "SELECT program, course, group_name, week_sheet, time, subject FROM lessons WHERE day=?", (day_name,)):
+        if subject and (program, course, name, week_sheet) in sheets and (time_slot in TIME_SLOTS
+                                                                          or time_slot == PRACTICE_SLOT):
+            out.append((GroupRef(program, int(course), name), time_slot, subject))
+    return out
 
 
 def get_relative_week_sheet(conn, group: GroupRef, offset):
