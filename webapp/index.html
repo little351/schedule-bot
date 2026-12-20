@@ -2225,8 +2225,9 @@ function openTeacher(t, dept, fromSchedule = false) {
   };
   teacherProfile.appendChild(el("div", "tp-name", t.name));
   if (t.position) teacherProfile.appendChild(el("div", "tp-position", t.position));
-  teacherProfile.appendChild(teacherNowBlock(t));
+  // отзывы сразу под ФИО (решение Артёма), ниже где сейчас пара и контакты
   if (t.id) teacherProfile.appendChild(teacherReviewsBlock(t));
+  teacherProfile.appendChild(teacherNowBlock(t));
 
   const field = (label, value) => {
     if (!value) return;
