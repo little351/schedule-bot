@@ -961,6 +961,8 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .tp-rev-error { font-size: 13px; color: var(--red); margin-top: 8px; }
   .tp-rev-item { border-top: 1px solid var(--card-pressed); padding: 10px 0 2px; margin-top: 10px; }
   .tp-rev-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--hint); }
+  .tp-rev-item.stars-only { padding-bottom: 0; }
+  .tp-rev-more { display: block; width: 100%; margin-top: 10px; padding: 10px; background: none; border: none; border-top: 1px solid var(--card-pressed); color: var(--accent); font: inherit; font-size: 15px; }
   .tp-rev-item-text { font-size: 14px; line-height: 1.4; margin-top: 6px; white-space: pre-line; word-break: break-word; }
   .teacher-rating { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--hint); margin-top: 4px; }
   .teacher-rating svg { width: 13px; height: 13px; color: var(--star); fill: currentColor; flex: none; }
@@ -2270,6 +2272,7 @@ function openTeacher(t, dept, fromSchedule = false) {
 // Lucide star
 const ICON_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg>';
 const REVIEW_MAX = 500;
+const REVIEWS_SHOWN = 3;  // сколько отзывов видно сразу, остальные под «Показать все»
 const STAR_WORDS = ["", "Очень плохо", "Плохо", "Нормально", "Хорошо", "Отлично"];
 let teacherReviewsToken = 0;  // ответ для прошлой открытой карточки не должен попасть в новую
 
@@ -2370,14 +2373,24 @@ function fillTeacherReviews(box, t, data, formOpen) {
     };
     add(box, "div", "tp-rev-mine " + mine.status, texts[mine.status] || "");
   }
-  // отзывы с текстом; оценки без текста идут только в среднюю
-  for (const r of data.reviews || []) {
-    const item = add(box, "div", "tp-rev-item");
-    const h = add(item, "div", "tp-rev-item-head");
-    h.appendChild(starsEl(r.stars, true));
-    add(h, "span", "", (r.own ? "твой · " : "") + shortDate(r.at));
-    add(item, "div", "tp-rev-item-text", r.text);
-  }
+  // все принятые оценки: с текстом первыми; видно первые REVIEWS_SHOWN, остальные раскрываются кнопкой
+  const all = data.reviews || [];
+  const list = add(box, "div", "");
+  const drawList = (expanded) => {
+    list.textContent = "";
+    for (const r of expanded ? all : all.slice(0, REVIEWS_SHOWN)) {
+      const item = add(list, "div", "tp-rev-item" + (r.text ? "" : " stars-only"));
+      const h = add(item, "div", "tp-rev-item-head");
+      h.appendChild(starsEl(r.stars, true));
+      add(h, "span", "", (r.own ? "твой · " : "") + (r.text ? "" : "без текста · ") + shortDate(r.at));
+      if (r.text) add(item, "div", "tp-rev-item-text", r.text);
+    }
+    if (all.length > REVIEWS_SHOWN) {
+      const more = add(list, "button", "tp-rev-more", expanded ? "Свернуть" : "Показать все отзывы (" + all.length + ")");
+      more.addEventListener("click", () => drawList(!expanded));
+    }
+  };
+  drawList(false);
   if (!formOpen) {
     const btn = add(box, "button", "tp-rev-btn" + (mine ? " ghost" : ""), mine ? "Изменить мой отзыв" : "Оценить преподавателя");
     btn.addEventListener("click", () => {

@@ -183,19 +183,21 @@ def _mine(review):
 
 
 def teacher_view(conn, teacher_id, telegram_id=0):
-    """Экран преподавателя: средняя по принятым, принятые отзывы с текстом (свежие первыми, без авторов)
+    """Экран преподавателя: средняя по принятым, все принятые оценки (с текстом первыми, свежие первыми, без авторов)
     и свой отзыв человека со статусом."""
     state = _ensure_loaded(conn)
     with state.lock:
         public = [r for r in state.rows.values() if r["teacher_id"] == teacher_id and r.get("public_stars")]
         mine = state.rows.get((teacher_id, telegram_id)) if telegram_id else None
         mine = _mine(mine)
-    public.sort(key=lambda r: r.get("public_at") or "", reverse=True)
+    public.sort(key=lambda r: (r.get("public_at") or "", r["seq"]), reverse=True)
     count = len(public)
     avg = round(sum(r["public_stars"] for r in public) / count, 1) if count else None
-    items = [{"stars": r["public_stars"], "text": r["public_text"], "at": (r.get("public_at") or "")[:10],
+    # все принятые оценки: сначала с текстом, потом только звёзды (мини-апп показывает первые и раскрывает остальные)
+    items = [{"stars": r["public_stars"], "text": r.get("public_text") or "", "at": (r.get("public_at") or "")[:10],
               "own": bool(telegram_id) and r["telegram_id"] == telegram_id}
-             for r in public if r.get("public_text")]
+             for r in public]
+    items.sort(key=lambda item: not item["text"])  # сортировка устойчивая: внутри групп свежие первыми
     return {"avg": avg, "count": count, "reviews": items, "mine": mine}
 
 

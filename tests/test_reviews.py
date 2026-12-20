@@ -110,7 +110,8 @@ def test_stars_only_published_at_once(env):
     time.sleep(0.1)
     assert env.sent == []
     seen = env.view(9)
-    assert seen["count"] == 3 and seen["avg"] == 4.3 and seen["reviews"] == []  # без текста только в средней
+    assert seen["count"] == 3 and seen["avg"] == 4.3
+    assert [r["stars"] for r in seen["reviews"]] == [4, 4, 5] and all(r["text"] == "" for r in seen["reviews"])
     assert env.view(1)["mine"]["status"] == "approved"
     assert env.client.get("/api/teachers").json()["ratings"][TEACHER["id"]] == {"avg": 4.3, "count": 3}
 
@@ -119,7 +120,7 @@ def test_text_still_moderated_after_stars_only(env):
     env.send(1, stars=5, text="")
     env.send(1, stars=2, text="плохо объясняет")  # дописал текст - на проверку, пока видна прежняя оценка
     env.wait_sent(1)
-    assert env.view(2)["avg"] == 5 and env.view(2)["reviews"] == []
+    assert env.view(2)["avg"] == 5 and env.view(2)["reviews"][0]["text"] == ""
     # передумал и убрал текст: снова сразу видно, старая кнопка уже ничего не решает
     env.send(1, stars=3, text="")
     assert env.view(2)["avg"] == 3
@@ -253,3 +254,15 @@ def test_backup_includes_reviews(env):
     env.send(1)
     env.wait_sent(1)
     assert len(export_backup(env.conn)["tables"]["teacher_reviews"]) == 1
+
+
+def test_all_ratings_listed_text_first(env):
+    # Артём: «почему не видно все отзывы» - в списке все принятые оценки, с текстом первыми
+    env.send(1, stars=5, text="")
+    env.send(2, stars=3, text="нормально")
+    env.wait_sent(1)
+    env.decide(env.sent[0], True)
+    env.send(3, stars=4, text="")
+    items = env.view(9)["reviews"]
+    assert [(r["stars"], r["text"]) for r in items] == [(3, "нормально"), (4, ""), (5, "")]
+    assert env.view(9)["count"] == len(items)
