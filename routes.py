@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from datetime import datetime
 from typing import Optional
@@ -16,9 +17,10 @@ from pydantic import BaseModel
 from database import (
     DAYS_ORDER, PRACTICE_SLOT, TIME_SLOTS, WEEKDAY_MAP, GroupRef, get_catalog, get_day_lessons,
     get_groups, get_relative_week_sheet, get_user_group, get_week_schedule_grid, set_user_group,
-    touch_user, NOTES_LIMIT, add_note, count_notes, delete_note, get_group_subjects, list_notes, update_note,
+    touch_user, NOTES_LIMIT, get_lessons_on_date, now_local, schedule_version, add_note, count_notes, delete_note, get_group_subjects, list_notes, update_note,
 )
 from database import db_session
+from datetime import timedelta
 from formatting import trim_trailing_empty
 import exams
 import lms_sync
@@ -101,17 +103,21 @@ def _build_teacher_index(departments):
     return index
 
 
-def lesson_teachers(subject, departments=None):
-    """Преподаватели пары по тексту из расписания: [{"short": «Баранов В.А.», "name": полное ФИО или "",
-    "id", "position", "department"}]. Полное ФИО ставится, только если в data/teachers.json ровно один
-    подходящий человек; иначе остаётся то, что написано в расписании. База не читается."""
+def _current_teacher_index(departments=None):
     if departments is None:
         departments = load_teachers()
     cached = _teacher_index.get("current")
     if not cached or cached[0] is not departments:
         cached = (departments, _build_teacher_index(departments))
         _teacher_index["current"] = cached
-    index = cached[1]
+    return cached[1]
+
+
+def lesson_teachers(subject, departments=None):
+    """Преподаватели пары по тексту из расписания: [{"short": «Баранов В.А.», "name": полное ФИО или "",
+    "id", "position", "department"}]. Полное ФИО ставится, только если в data/teachers.json ровно один
+    подходящий человек; иначе остаётся то, что написано в расписании. База не читается."""
+    index = _current_teacher_index(departments)
     out, seen = [], set()
     for surname, first, second in _SHORT_NAME_RE.findall(subject or ""):
         short = f"{surname} {first}." + (f"{second}." if second else "")
@@ -132,6 +138,187 @@ def with_teachers(lessons):
     return [{**lesson, "teachers": lesson_teachers(
                 (lesson["exam"].get("teacher") or "") if lesson.get("exam") else lesson["subject"], departments)}
             for lesson in lessons]
+
+
+# --- Где сейчас пара у преподавателя («Преподаватели» в мини-аппе) ---
+# Всё из разобранного расписания в локальной SQLite и зачётов в памяти: Neon не читается. Замены и переносы,
+# которых нет в файлах, не учитываются.
+EXAM_MINUTES = 90  # у зачёта в файле только начало: столько он считается идущим («сейчас»)
+TEACHER_DAY_TTL = 300  # секунд держится в памяти разбор одного дня (пары и зачёты всех групп)
+TEACHER_LOOKAHEAD_DAYS = 7  # сегодня пар больше нет - ищем ближайший день с парами на неделю вперёд
+_teacher_days = {}  # (дата, версия расписания) -> (когда собрано, записи дня)
+_teacher_days_lock = threading.Lock()
+_PAREN_RE = re.compile(r"^\([^)]*\)\s*")
+_WEEKDAY_RE = re.compile(r"^(понедельник|вторник|среда|четверг|пятница|суббота)\b\s*", re.IGNORECASE)
+
+
+def _minutes(hhmm):
+    try:
+        h, m = (hhmm or "").replace(".", ":").split(":")[:2]
+        return int(h) * 60 + int(m)
+    except ValueError:
+        return None
+
+
+def _hhmm(minutes):
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _clean_room(text):
+    text = (text or "").strip(" ,;-–—")
+    while _PAREN_RE.match(text) or _WEEKDAY_RE.match(text):  # «(англ) - вторник 511 гл.к.» -> «511 гл.к.»
+        text = _WEEKDAY_RE.sub("", _PAREN_RE.sub("", text, count=1), count=1).strip(" ,;-–—")
+    return text
+
+
+def teacher_mentions(subject, index):
+    """Преподаватели в тексте пары с аудиторией каждого: [(«Иванов И.И.», {ФИО: карточка}, аудитория)].
+    Аудитория - текст после фамилии до следующей фамилии («Белицкая Л.А. 234мбк, Колесник О.В. 238мбк»); если там
+    пусто, общая аудитория в конце («Василевич М.М., Лаптев С.О. 224СК»). Её может и не быть."""
+    subject = subject or ""
+    found = list(_SHORT_NAME_RE.finditer(subject))
+    tail = _clean_room(subject[found[-1].end():]) if found else ""
+    out = []
+    for i, m in enumerate(found):
+        surname, first, second = m.group(1), m.group(2), m.group(3) or ""
+        short = f"{surname} {first}." + (f"{second}." if second else "")
+        own = _clean_room(subject[m.end():found[i + 1].start() if i + 1 < len(found) else len(subject)])
+        out.append((short, index.get((_norm(surname), _norm(first + second))) or {}, own or tail))
+    return out
+
+
+def _day_entries(conn, day, departments):
+    """Пары и зачёты всех групп в день, с преподавателями и аудиториями. Держится в памяти TEACHER_DAY_TTL."""
+    iso = day.strftime("%Y-%m-%d")
+    key = (iso, schedule_version(conn), id(departments))
+    now = time.monotonic()
+    with _teacher_days_lock:
+        cached = _teacher_days.get(key)
+    if cached and now - cached[0] < TEACHER_DAY_TTL:
+        return cached[1]
+    index = _current_teacher_index(departments)
+    entries = []
+    for group, slot, subject in get_lessons_on_date(conn, day):
+        if slot == PRACTICE_SLOT:
+            continue
+        start, end = (_minutes(x) for x in slot.split("-"))
+        mentions = teacher_mentions(subject, index)
+        if not mentions:
+            continue
+        title = subject[:_SHORT_NAME_RE.search(subject).start()].strip(" ,;-–—") or subject
+        entries.append({"group": group, "start": start, "end": end, "subject": subject, "title": title,
+                        "mentions": mentions, "exam": None})
+    for group, e in exams.all_on_date(iso):
+        start = _minutes(e.get("time"))
+        mentions = teacher_mentions(e.get("teacher") or "", index)
+        if start is None or not mentions:
+            continue
+        mentions = [(short, cards, e.get("room") or "") for short, cards, _ in mentions]
+        entries.append({"group": group, "start": start, "end": start + EXAM_MINUTES, "subject": e["subject"],
+                        "title": e["subject"], "mentions": mentions,
+                        "exam": {"kind": e["kind"], "kind_title": e["kind_title"], "badge": e["badge"]}})
+    with _teacher_days_lock:
+        for k in [k for k, v in _teacher_days.items() if now - v[0] >= TEACHER_DAY_TTL]:
+            del _teacher_days[k]
+        _teacher_days[key] = (now, entries)
+    return entries
+
+
+def _group_label(group):
+    return f"{group.name}, {group.course} курс"
+
+
+def groups_text(groups):
+    """Группы потока коротко: «1, 2, 5 группы, 2 курс; Т2-09-26, 1 курс»."""
+    by_course = {}
+    for g in groups:
+        by_course.setdefault(g.course, []).append(g.name)
+    parts = []
+    for course in sorted(by_course):
+        names = sorted(set(by_course[course]), key=lambda n: _group_sort_text(n))
+        numbers = [re.fullmatch(r"(\d+)\s*группа", n, re.IGNORECASE) for n in names]
+        if len(names) > 1 and all(numbers):
+            text = ", ".join(m.group(1) for m in numbers) + " группы"
+        else:
+            text = ", ".join(names)
+        parts.append(f"{text}, {course} курс")
+    return "; ".join(parts)
+
+
+def teacher_day(conn, teacher_name, day, departments, now_minutes=None):
+    """Пары преподавателя в день по порядку; одна и та же пара у нескольких групп (поток) - одной записью.
+    state: "now" идёт сейчас, "next" ближайшая следующая, "done" прошла, "later" позже (только при now_minutes).
+    maybe: в расписании «Фамилия И.О.», а таких в data/teachers.json несколько."""
+    merged = {}
+    for e in _day_entries(conn, day, departments):
+        for short, cards, room in e["mentions"]:
+            if teacher_name not in cards:
+                continue
+            k = (e["start"], e["title"], room, bool(e["exam"]))
+            item = merged.get(k)
+            if not item:
+                item = merged[k] = {
+                    "time_start": _hhmm(e["start"]), "time_end": "" if e["exam"] else _hhmm(e["end"]),
+                    "start": e["start"], "end": e["end"], "subject": e["title"], "room": room,
+                    "groups": [], "refs": [], "maybe": len(cards) > 1, "short": short}
+                if e["exam"]:
+                    item["exam"] = e["exam"]
+            if e["group"] not in item["refs"]:
+                item["refs"].append(e["group"])
+                item["groups"].append(_group_label(e["group"]))
+            break
+    items = sorted(merged.values(), key=lambda x: (x["start"], x["subject"]))
+    if now_minutes is not None:
+        next_set = False
+        for item in items:
+            if item["start"] <= now_minutes < item["end"]:
+                item["state"] = "now"
+            elif item["end"] <= now_minutes:
+                item["state"] = "done"
+            elif not next_set:
+                item["state"], next_set = "next", True
+            else:
+                item["state"] = "later"
+    for item in items:
+        item.pop("start"), item.pop("end")
+        item["groups"].sort(key=_group_sort_text)
+        item["groups_text"] = groups_text(item.pop("refs"))
+    return items
+
+
+def _group_sort_text(label):
+    m = re.match(r"\d+", label)
+    return (int(m.group()) if m else 10 ** 6, label)
+
+
+def find_teacher(departments, teacher_id="", name=""):
+    for dept in departments:
+        for t in dept.get("teachers") or []:
+            if (teacher_id and t.get("id") == teacher_id) or (not teacher_id and name and t.get("name") == name):
+                return t
+    return None
+
+
+def teachers_now(conn, departments, now=None):
+    """Для списка «Преподаватели»: у кого сегодня пара сейчас или ещё будет. {id: {"state", "time", "room"}}.
+    Только однозначные совпадения ФИО (однофамильцы с теми же инициалами не помечаются)."""
+    now = now or now_local()
+    minutes = now.hour * 60 + now.minute
+    best = {}
+    for e in _day_entries(conn, now, departments):
+        if e["end"] <= minutes:
+            continue
+        state = "now" if e["start"] <= minutes else "next"
+        for _short, cards, room in e["mentions"]:
+            if len(cards) != 1:
+                continue
+            card = next(iter(cards.values()))
+            if not card.get("id"):
+                continue
+            rank = (0 if state == "now" else 1, e["start"])
+            if card["id"] not in best or rank < best[card["id"]][0]:
+                best[card["id"]] = (rank, {"state": state, "time": _hhmm(e["start"]), "room": room})
+    return {k: v[1] for k, v in best.items()}
 
 
 class GroupBody(BaseModel):
@@ -343,6 +530,36 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
     @router.get("/teachers")
     def teachers():
         return {"departments": load_teachers()}
+
+    @router.get("/teachers/now")
+    def teachers_now_view():
+        """Метки в списке «Преподаватели»: у кого пара сейчас или позже сегодня. Подпись не нужна: только общее
+        расписание из памяти и локальной SQLite, без данных пользователей и без Neon."""
+        now = now_local()
+        return {"date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M"),
+                "teachers": teachers_now(conn, load_teachers(), now)}
+
+    @router.get("/teachers/day")
+    def teacher_day_view(id: str = "", name: str = ""):
+        """Где у преподавателя пары сегодня (сейчас, дальше); если сегодня больше нет - ближайший день с парами."""
+        departments = load_teachers()
+        teacher = find_teacher(departments, id, name)
+        if not teacher:
+            raise HTTPException(status_code=404, detail="teacher_not_found")
+        now = now_local()
+        minutes = now.hour * 60 + now.minute
+        today = teacher_day(conn, teacher["name"], now, departments, minutes)
+        out = {"date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M"),
+               "day_name": WEEKDAY_MAP[now.weekday()], "today": today, "next": None}
+        if not any(item["state"] in ("now", "next", "later") for item in today):
+            for shift in range(1, TEACHER_LOOKAHEAD_DAYS + 1):
+                day = now + timedelta(days=shift)
+                items = teacher_day(conn, teacher["name"], day, departments)
+                if items:
+                    out["next"] = {"date": day.strftime("%Y-%m-%d"), "day_name": WEEKDAY_MAP[day.weekday()],
+                                   "items": items}
+                    break
+        return out
 
     @router.get("/catalog")
     def catalog(telegram_id: int = 0, x_init_data: str = Header(default="")):
