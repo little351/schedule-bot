@@ -72,3 +72,9 @@ def test_santa_target_card_follows_theme():
 def test_teacher_row_uses_lucide_icon():
     # иконки только Lucide: эмодзи 👤 на iPhone и Android рисуется по-разному
     assert "<span>👤</span>" not in PAGE and 'class="lt-icon"' in PAGE
+
+
+def test_teachers_above_notes_in_other():
+    # решение Артёма: «Преподаватели» в «Другом» выше «Заметок»
+    menu = PAGE.split('<div id="otherMenu">')[1]
+    assert menu.index('data-screen="paneTeachers"') < menu.index('data-screen="paneNotes"')
