@@ -103,15 +103,28 @@ def test_edit_keeps_old_version_until_approved(env):
     assert env.view(2)["avg"] == 3 and env.view(2)["count"] == 1  # один отзыв на человека
 
 
-def test_stars_only_and_average(env):
+def test_stars_only_published_at_once(env):
+    # решение Артёма: оценка без текста видна сразу, владельцу не приходит
     for user, stars in [(1, 5), (2, 4), (3, 4)]:
-        env.send(user, stars=stars, text="")
-    env.wait_sent(3)
-    for review in env.sent:
-        assert "только оценка" in reviews.owner_text(review)
-        env.decide(review, True)
+        assert env.send(user, stars=stars, text="   ").status_code == 200
+    time.sleep(0.1)
+    assert env.sent == []
     seen = env.view(9)
     assert seen["count"] == 3 and seen["avg"] == 4.3 and seen["reviews"] == []  # без текста только в средней
+    assert env.view(1)["mine"]["status"] == "approved"
+    assert env.client.get("/api/teachers").json()["ratings"][TEACHER["id"]] == {"avg": 4.3, "count": 3}
+
+
+def test_text_still_moderated_after_stars_only(env):
+    env.send(1, stars=5, text="")
+    env.send(1, stars=2, text="плохо объясняет")  # дописал текст - на проверку, пока видна прежняя оценка
+    env.wait_sent(1)
+    assert env.view(2)["avg"] == 5 and env.view(2)["reviews"] == []
+    # передумал и убрал текст: снова сразу видно, старая кнопка уже ничего не решает
+    env.send(1, stars=3, text="")
+    assert env.view(2)["avg"] == 3
+    assert env.decide(env.sent[0], True)[0] == "stale"
+    assert env.view(2)["avg"] == 3 and len(env.sent) == 1
 
 
 def test_same_review_twice_sends_one_message(env):
@@ -162,13 +175,15 @@ def test_reads_from_memory_and_survives_restart(env, tmp_path, monkeypatch):
         env.view(2)
         env.client.get("/api/teachers")
     assert calls == []  # чтение не трогает базу
-    env.send(2, stars=4, text="")
+    env.send(2, stars=4, text="хорошо")
     env.wait_sent(2)
     assert len(calls) == 1  # отправка - один запрос
     env.decide(env.sent[1], True)
     assert len(calls) == 2  # решение - один запрос
+    env.send(3, stars=3, text="")
+    assert len(calls) == 3  # оценка без текста - тоже один запрос
     reviews.forget(env.conn)  # как после перезапуска: всё снова из базы
-    assert env.view(2)["count"] == 2
+    assert env.view(2)["count"] == 3
 
 
 def test_database_down(env, monkeypatch):

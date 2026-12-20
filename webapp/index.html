@@ -2364,7 +2364,7 @@ function fillTeacherReviews(box, t, data, formOpen) {
     const texts = {
       pending: mine.public_stars ? "Изменения в твоём отзыве на проверке. Пока все видят прежний вариант."
         : "Твой отзыв на проверке. Его увидят все после одобрения.",
-      approved: "Твой отзыв опубликован.",
+      approved: mine.text ? "Твой отзыв опубликован." : "Твоя оценка учтена.",
       rejected: mine.public_stars ? "Изменения в отзыве не прошли проверку. Виден прежний вариант."
         : "Твой отзыв не прошёл проверку. Его можно переписать.",
     };
@@ -2419,7 +2419,7 @@ function fillTeacherReviews(box, t, data, formOpen) {
   const count = () => { len.textContent = ta.value.length + " / " + REVIEW_MAX; };
   ta.addEventListener("input", count);
   count();
-  add(form, "div", "tp-rev-note", "Отзыв анонимный: другие увидят только звёзды и текст. Перед публикацией его проверяют. Пиши по делу и без оскорблений.");
+  add(form, "div", "tp-rev-note", "Отзыв анонимный: другие увидят только звёзды и текст. Оценка без текста появится сразу, отзыв с текстом — после проверки. Пиши по делу и без оскорблений.");
   const error = add(form, "div", "tp-rev-error", "");
   const send = add(form, "button", "tp-rev-btn", mine ? "Отправить изменения" : "Отправить");
   const cancel = add(form, "button", "tp-rev-btn ghost", "Отмена");
