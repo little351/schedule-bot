@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from telegram import Update
 
 from bot import (build_application, post_init, conn, load_schedules, auto_scheduler, run_due_jobs, send_campus_map, TOKEN,
-                 users_flusher, users_flush_now, send_santa)
+                 users_flusher, users_flush_now, send_santa, send_review)
 from database import db_session, warm_cache
 from routes import add_common_middleware, build_router
 
@@ -86,7 +86,8 @@ async def cron(request: Request):
 
 app.include_router(build_router(conn, TOKEN, send_campus_map=lambda chat_id: send_campus_map(application.bot, chat_id),
                                notify=lambda chat_id, text: send_santa(application.bot, chat_id, text),
-                               bot_username=lambda: application.bot.username))
+                               bot_username=lambda: application.bot.username,
+                               moderate=lambda review: send_review(application.bot, review)))
 
 
 app.mount("/", StaticFiles(directory="webapp", html=True), name="webapp")

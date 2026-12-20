@@ -25,6 +25,7 @@ from formatting import trim_trailing_empty
 import exams
 import lms_sync
 import news
+import reviews
 import santa
 from telegram_auth import MAX_AGE_SECONDS, READ_MAX_AGE_SECONDS, validate_init_data
 
@@ -359,6 +360,18 @@ class SantaSettings(BaseModel):
     joins_open: Optional[bool] = None
 
 
+class ReviewBody(BaseModel):
+    telegram_id: int = 0
+    teacher_id: str
+    stars: int = 0
+    text: str = ""
+
+
+class ReviewDelete(BaseModel):
+    telegram_id: int = 0
+    teacher_id: str
+
+
 class SantaPlain(BaseModel):
     telegram_id: int = 0
 
@@ -448,10 +461,11 @@ def schedule_freshness(group):
     return out
 
 
-def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_username=None) -> APIRouter:
+def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_username=None, moderate=None) -> APIRouter:
     """send_campus_map(chat_id) - корутина, которая присылает схему вуза в чат с ботом (без бота - None).
     notify(chat_id, text) - корутина, сообщение от бота с кнопкой «Тайного Санты»; bot_username() - имя бота
-    для ссылки-приглашения (без бота - None)."""
+    для ссылки-приглашения (без бота - None). moderate(review) - корутина, отзыв о преподавателе владельцу
+    с кнопками ✅ / ❌ (без бота - None, отзыв ждёт в базе, владелец увидит его по /reviews)."""
     router = APIRouter(prefix="/api")
     campus_map_sent = {}  # telegram_id -> когда последний раз отправляли схему
     notify_tasks = set()
@@ -529,7 +543,78 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
 
     @router.get("/teachers")
     def teachers():
-        return {"departments": load_teachers()}
+        # ratings - средние по принятым отзывам (из памяти); база недоступна - список работает без них
+        try:
+            ratings = reviews.summary(conn)
+        except reviews.ReviewsUnavailable:
+            ratings = {}
+        return {"departments": load_teachers(), "ratings": ratings}
+
+    # --- Отзывы и оценки преподавателей (reviews.py): читаются из памяти, в базу - только отправка и решение ---
+    moderate_tasks = set()
+
+    def review_teacher(teacher_id):
+        teacher = find_teacher(load_teachers(), teacher_id) if teacher_id else None
+        if not teacher:
+            raise HTTPException(status_code=404, detail="teacher_not_found")
+        return teacher
+
+    @router.get("/teachers/reviews")
+    def teacher_reviews(id: str = "", telegram_id: int = 0, x_init_data: str = Header(default="")):
+        """Средняя, принятые отзывы (без авторов) и свой отзыв со статусом. Подпись нужна только для своего."""
+        review_teacher(id)
+        user_id = request_user(x_init_data, telegram_id, required=False, max_age=READ_MAX_AGE_SECONDS)
+        try:
+            return reviews.teacher_view(conn, id, user_id)
+        except reviews.ReviewsUnavailable:
+            raise HTTPException(status_code=503, detail="reviews_unavailable")
+
+    @router.post("/teachers/reviews")
+    async def send_review(body: ReviewBody, x_init_data: str = Header(default="")):
+        teacher = review_teacher(body.teacher_id)
+        user_id = request_user(x_init_data, body.telegram_id)
+        user = (validate_init_data(x_init_data or "", bot_token) if bot_token else None) or {}
+        group = get_user_group(conn, user_id)
+        label = None
+        if group is not None and getattr(group, "course", None):
+            label = f"{group.name}, {group.course} курс, {group.program}"
+        elif group is not None:
+            label = group.name
+
+        def run():
+            review = reviews.submit(conn, user_id, teacher["id"], teacher["name"], body.stars, body.text,
+                                    username=user.get("username"), first_name=user.get("first_name"),
+                                    group_label=label)
+            return review, reviews.teacher_view(conn, teacher["id"], user_id)
+        try:
+            review, result = await asyncio.to_thread(run)
+        except reviews.ReviewError as e:
+            raise HTTPException(status_code=400, detail={"code": e.code, "text": e.text})
+        except reviews.ReviewsUnavailable:
+            raise HTTPException(status_code=503, detail="reviews_unavailable")
+        if review and moderate:
+            async def send():
+                try:
+                    await moderate(review)
+                except Exception:
+                    logger.exception("отзыв не отправлен владельцу на модерацию (увидит по /reviews)")
+            task = asyncio.create_task(send())  # ответ мини-аппу не ждёт Telegram
+            moderate_tasks.add(task)
+            task.add_done_callback(moderate_tasks.discard)
+        return result
+
+    @router.post("/teachers/reviews/delete")
+    async def delete_review(body: ReviewDelete, x_init_data: str = Header(default="")):
+        teacher = review_teacher(body.teacher_id)
+        user_id = request_user(x_init_data, body.telegram_id)
+
+        def run():
+            reviews.withdraw(conn, user_id, teacher["id"])
+            return reviews.teacher_view(conn, teacher["id"], user_id)
+        try:
+            return await asyncio.to_thread(run)
+        except reviews.ReviewsUnavailable:
+            raise HTTPException(status_code=503, detail="reviews_unavailable")
 
     @router.get("/teachers/now")
     def teachers_now_view():

@@ -57,6 +57,16 @@ EXAM_FILES_SQL = """
         key TEXT PRIMARY KEY, file_name TEXT, content BLOB_TYPE, sha256 TEXT, fetched_at TEXT, parsed BLOB_TYPE
     )
 """
+# отзывы о преподавателях (reviews.py): строка на пару преподаватель + человек; принятый вариант в public_*
+REVIEWS_SQL = """
+    CREATE TABLE IF NOT EXISTS teacher_reviews (
+        seq INTEGER NOT NULL, teacher_id TEXT NOT NULL, teacher_name TEXT, telegram_id ID_TYPE NOT NULL,
+        stars INTEGER, text TEXT, status TEXT, version INTEGER, public_stars INTEGER, public_text TEXT,
+        public_at TEXT, created_at TEXT, updated_at TEXT, moderated_at TEXT, username TEXT, first_name TEXT,
+        group_label TEXT,
+        PRIMARY KEY (teacher_id, telegram_id)
+    )
+"""
 # колонки участников Санты, добавленные позже (миграция при старте): @username из Telegram
 SANTA_MEMBER_EXTRA_COLUMNS = [("username", "TEXT")]
 logger = logging.getLogger(__name__)
@@ -200,6 +210,7 @@ def _create_pg_schema(cur):
     cur.execute(SANTA_MEMBERS_SQL.replace("ID_TYPE", "BIGINT"))
     for column, column_type in SANTA_MEMBER_EXTRA_COLUMNS:
         cur.execute(f"ALTER TABLE santa_members ADD COLUMN IF NOT EXISTS {column} {column_type}")
+    cur.execute(REVIEWS_SQL.replace("ID_TYPE", "BIGINT"))
 
 
 if PG_DSN:
@@ -333,6 +344,7 @@ def init_db(path="schedule.db"):
     conn.execute(SANTA_GAMES_SQL.replace("ID_TYPE", "INTEGER"))
     conn.execute(SANTA_MEMBERS_SQL.replace("ID_TYPE", "INTEGER"))
     _add_missing_columns(conn, "santa_members", SANTA_MEMBER_EXTRA_COLUMNS)
+    conn.execute(REVIEWS_SQL.replace("ID_TYPE", "INTEGER"))
     conn.commit()
     return conn
 
@@ -453,6 +465,9 @@ def warm_cache(conn):
             # и сам экран берут данные из памяти
             import santa
             santa.load(conn)
+            # отзывы о преподавателях (сотни строк): экран преподавателя и средние в списке - из памяти
+            import reviews
+            reviews.load(conn)
     except Exception:
         logger.exception("не удалось загрузить пользователей и состояние в память, повторю при обращении")
 
@@ -469,6 +484,8 @@ def forget_cache(conn):
         state.groups, state.groups_loaded, state.groups_tried, state.sync = {}, False, 0.0, None
     import santa
     santa.forget(conn)
+    import reviews
+    reviews.forget(conn)
 
 
 def _write_user_group(conn, telegram_id, group):
@@ -710,6 +727,9 @@ BACKUP_TABLES = {
                     "exchange_date", "status", "joins_open", "reminded", "created_at", "drawn_at"],
     "santa_members": ["game_key", "telegram_id", "seq", "name", "wishes", "stoplist", "target_id", "active",
                       "joined_at", "updated_at", "username"],
+    "teacher_reviews": ["seq", "teacher_id", "teacher_name", "telegram_id", "stars", "text", "status", "version",
+                        "public_stars", "public_text", "public_at", "created_at", "updated_at", "moderated_at",
+                        "username", "first_name", "group_label"],
 }
 # по каким колонкам запись из копии считается уже существующей (её не трогаем: в базе она свежее)
 BACKUP_KEYS = {
@@ -722,6 +742,7 @@ BACKUP_KEYS = {
     "sync_state": ["key"],
     "santa_games": ["game_key"],
     "santa_members": ["game_key", "telegram_id"],
+    "teacher_reviews": ["teacher_id", "telegram_id"],
 }
 
 

@@ -19,6 +19,7 @@ import attendance
 import exams
 import lms_sync
 import news
+import reviews
 import santa
 from parser import parse_file
 from schedule_parsers import upload_dir
@@ -500,7 +501,8 @@ BACKUP_TITLES = {"users": "пользователей", "notes": "заметок
                  "tetris_hard_scores": "рекордов «Блоков» (сложный)",
                  "blocks_wallet": "кошельков игры «Блоки»",
                  "sync_state": "настроек подгрузки",
-                 "santa_games": "игр «Тайный Санта»", "santa_members": "участников «Тайного Санты»"}
+                 "santa_games": "игр «Тайный Санта»", "santa_members": "участников «Тайного Санты»",
+                 "teacher_reviews": "отзывов о преподавателях"}
 
 
 def make_backup(conn):
@@ -1014,6 +1016,69 @@ def santa_markup():
 async def send_santa(bot, chat_id, text):
     """Сообщение «Тайного Санты» с кнопкой, которая открывает мини-апп сразу на его экране."""
     await bot.send_message(chat_id=chat_id, text=text, reply_markup=santa_markup())
+
+
+# --- Отзывы о преподавателях (reviews.py): каждый новый или изменённый отзыв - владельцу с кнопками ✅ / ❌ ---
+REVIEW_RESULTS = {True: "✅ Принят: виден всем в карточке преподавателя.",
+                  False: "❌ Отклонён: никому не виден."}
+
+
+def review_markup(review):
+    return InlineKeyboardMarkup([[InlineKeyboardButton("✅", callback_data=reviews.callback_data(review, True)),
+                                  InlineKeyboardButton("❌", callback_data=reviews.callback_data(review, False))]])
+
+
+async def send_review(bot, review):
+    """Отзыв на модерацию владельцу (без разметки: в тексте отзыва может быть что угодно)."""
+    if not OWNER_ID.isdigit():
+        return
+    await bot.send_message(chat_id=int(OWNER_ID), text=reviews.owner_text(review), reply_markup=review_markup(review))
+
+
+async def review_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """✅ / ❌ под отзывом: решение пишется в базу, сообщение меняется на итог, кнопки исчезают."""
+    query = update.callback_query
+    parsed = reviews.parse_callback(query.data)
+    if not _is_owner(update) or not parsed:
+        await answer_query(query)
+        return
+    approve, seq, version = parsed
+    try:
+        result, review = await asyncio.to_thread(reviews.moderate, conn, seq, version, approve)
+    except reviews.ReviewsUnavailable:
+        await query.answer("База сейчас недоступна, решение не сохранилось. Нажми ещё раз через минуту.",
+                           show_alert=True)
+        return
+    await answer_query(query)
+    text = query.message.text or ""
+    if result == "ok":
+        footer = REVIEW_RESULTS[approve]
+    elif result == "done":
+        footer = "Уже решено раньше: " + ("принят." if review["status"] == reviews.APPROVED else "отклонён.")
+    elif result == "stale":
+        footer = ("Автор убрал этот отзыв." if review["status"] == reviews.WITHDRAWN
+                  else "Автор уже изменил отзыв: новый вариант пришёл отдельным сообщением.")
+    else:
+        footer = "Отзыв не найден."
+    try:
+        await query.edit_message_text(f"{text}\n\n{footer}")
+    except BadRequest as e:
+        logger.info("сообщение модерации не изменилось: %s", e)
+
+
+async def reviews_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/reviews - отзывы, которые ждут решения: каждый заново с кнопками (если сообщение потерялось)."""
+    try:
+        items = await asyncio.to_thread(reviews.pending, conn)
+    except reviews.ReviewsUnavailable:
+        await update.message.reply_text("База недоступна, отзывы не загружены. Попробуй через минуту.")
+        return
+    if not items:
+        await update.message.reply_text("Отзывов на проверке нет.")
+        return
+    await update.message.reply_text(f"На проверке: {len(items)}." + (" Показываю первые 10." if len(items) > 10 else ""))
+    for review in items[:10]:
+        await update.message.reply_text(reviews.owner_text(review), reply_markup=review_markup(review))
 
 
 async def santa_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1683,10 +1748,11 @@ def build_application():
         for command, callback in [("users", users_command), ("stats", stats_command), ("lms_check", lms_check_command),
                                   ("backup", backup_command), ("sync", sync_command), ("broadcast", broadcast_command),
                                   ("health", health_command), ("mark", mark_command), ("santa", santa_command),
-                                  ("news", news_command)]:
+                                  ("news", news_command), ("reviews", reviews_command)]:
             application.add_handler(CommandHandler(command, callback, filters=owner))
         application.add_handler(CallbackQueryHandler(broadcast_button, pattern=r"^bc:"))
         application.add_handler(CallbackQueryHandler(mark_button, pattern=r"^mk:"))
+        application.add_handler(CallbackQueryHandler(review_button, pattern=r"^rv:"))
     application.add_handler(MessageHandler(filters.Document.ALL & new_message, handle_document))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & new_message, handle_message))
     application.add_error_handler(on_error)

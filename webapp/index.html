@@ -40,6 +40,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --santa-hl: #2a171d;      /* «Ты даришь»: ровный красноватый фон вместо градиента */
     --santa-hl-border: rgba(255, 90, 122, 0.45);
     --fab-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    --star: #ffcc00;          /* звёзды оценки преподавателя */
     color-scheme: dark;       /* системные поля (выбор даты, списки) тоже тёмные */
   }
   /* Светлая тема: data-theme="light" ставит скрипт в <head> по выбору в «Другом» (см. applyTheme) */
@@ -65,6 +66,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
     --santa-hl: #ffdce5;
     --santa-hl-border: #ff7a98;
     --fab-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+    --star: #f0a500;          /* на белом жёлтый #ffcc00 почти не виден */
     color-scheme: light;
   }
   * { box-sizing: border-box; }
@@ -937,6 +939,47 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .tp-now-row .r.none { font-weight: 400; color: var(--hint); }
   .tp-now-row.done { opacity: 0.5; }
   .tp-now-note { font-size: 12px; color: var(--hint); margin-top: 10px; line-height: 1.35; }
+  /* отзывы и оценки преподавателя: звёзды Lucide star, закрашенная - fill */
+  .tp-rev { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+  .tp-rev-head { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hint); }
+  .tp-rev-head svg { width: 16px; height: 16px; flex: none; color: var(--star); }
+  .tp-rev-sum { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .tp-rev-avg { font-size: 30px; font-weight: 700; line-height: 1; }
+  .tp-rev-count { font-size: 13px; color: var(--hint); margin-top: 3px; }
+  .tp-rev-none { font-size: 15px; margin-top: 8px; line-height: 1.35; }
+  .stars { display: inline-flex; gap: 2px; color: var(--star); }
+  .stars svg { width: 18px; height: 18px; }
+  .stars svg.on { fill: currentColor; }
+  .stars svg.off { color: var(--hint); opacity: 0.45; }
+  .stars { position: relative; }
+  .stars .stars-fill { position: absolute; left: 0; top: 0; bottom: 0; overflow: hidden; display: inline-flex; gap: 2px; white-space: nowrap; }
+  .stars .stars-fill svg { flex: none; fill: currentColor; }
+  .stars.small svg { width: 14px; height: 14px; }
+  .tp-rev-mine { font-size: 13px; margin-top: 12px; padding: 8px 10px; border-radius: 10px; background: var(--card-pressed); line-height: 1.35; }
+  .tp-rev-mine.pending { color: var(--orange); }
+  .tp-rev-mine.approved { color: var(--green); }
+  .tp-rev-mine.rejected { color: var(--red); }
+  .tp-rev-btn { width: 100%; margin-top: 12px; background: var(--accent); color: #fff; border: none; border-radius: 12px; padding: 12px; font-size: 15px; font-weight: 600; font-family: inherit; }
+  .tp-rev-btn:disabled { opacity: 0.5; }
+  .tp-rev-btn.ghost { background: var(--card-pressed); color: var(--text); font-weight: 500; }
+  .tp-rev-btn.danger { background: none; color: var(--red); font-weight: 500; margin-top: 4px; }
+  .tp-rev-form { margin-top: 12px; border-top: 1px solid var(--card-pressed); padding-top: 12px; }
+  .tp-rev-pick { display: flex; justify-content: center; gap: 6px; }
+  .tp-rev-pick button { background: none; border: none; padding: 4px; color: var(--star); }
+  .tp-rev-pick svg { width: 36px; height: 36px; stroke-width: 1.6; }
+  .tp-rev-pick svg.on { fill: currentColor; }
+  .tp-rev-pick svg.off { color: var(--hint); }
+  .tp-rev-pick-label { text-align: center; font-size: 13px; color: var(--hint); margin: 4px 0 10px; min-height: 17px; }
+  .tp-rev-form textarea { width: 100%; min-height: 92px; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px; font-size: 15px; font-family: inherit; }
+  .tp-rev-form textarea:focus { outline: none; border-color: var(--accent); }
+  .tp-rev-len { text-align: right; font-size: 12px; color: var(--hint); margin-top: 4px; }
+  .tp-rev-note { font-size: 12px; color: var(--hint); line-height: 1.4; margin-top: 6px; }
+  .tp-rev-error { font-size: 13px; color: var(--red); margin-top: 8px; }
+  .tp-rev-item { border-top: 1px solid var(--card-pressed); padding: 10px 0 2px; margin-top: 10px; }
+  .tp-rev-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--hint); }
+  .tp-rev-item-text { font-size: 14px; line-height: 1.4; margin-top: 6px; white-space: pre-line; word-break: break-word; }
+  .teacher-rating { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--hint); margin-top: 4px; }
+  .teacher-rating svg { width: 13px; height: 13px; color: var(--star); fill: currentColor; flex: none; }
   .teacher-now { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hint); margin-top: 4px; }
   .teacher-now::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--hint); flex: none; }
   .teacher-now.now { color: var(--green); }
@@ -1921,6 +1964,8 @@ updateBackButton();
 // open: куда ведёт «Открыть» и где ещё горит точка: экран «Другого» (paneSession…), "theme" - карточка «Тема»,
 // "schedule" - вкладка «Расписание» (там точки нет).
 const NEWS = [
+  { id: "teacher-reviews-2026-12", at: "2026-12-20", title: "Оценки и отзывы о преподавателях", open: "paneTeachers",
+    text: "Открой преподавателя в «Преподавателях» и поставь от 1 до 5 звёзд, можно с коротким отзывом. Отзывы анонимные и появляются после проверки. В списке рядом с ФИО видна средняя оценка." },
   { id: "teacher-now-2026-12", at: "2026-12-20", title: "Где сейчас пара у преподавателя", open: "paneTeachers",
     text: "Найди преподавателя в «Преподавателях»: в списке видно, у кого сейчас пара и в какой аудитории, а в карточке — все его пары на сегодня. Это по расписанию: замены и переносы тут не видны." },
   { id: "fixes-2026-12-19", at: "2026-12-19", title: "Мелкие улучшения", open: "paneTeachers",
@@ -2067,6 +2112,7 @@ const teachersList = document.getElementById("teachersList");
 const teacherSearch = document.getElementById("teacherSearch");
 let teachersLoaded = false;
 let teacherDepartments = [];
+let teacherRatings = {};  // id -> {avg, count}: средняя по принятым отзывам
 
 function telHref(phone) {
   // "+7 (495) 961-31-11, доб. 50-26" -> tel:+74959613111,5026 (запятая: пауза перед добавочным)
@@ -2139,6 +2185,15 @@ function renderTeachers() {
       add("teacher-name", t.name);
       if (t.position) add("teacher-position", t.position);
       if (t.about) add("teacher-about", t.about);
+      const rating = t.id && teacherRatings[t.id];
+      if (rating) {
+        // «★ 4,6 · 12 оценок» по принятым отзывам
+        const line = document.createElement("div");
+        line.className = "teacher-rating";
+        line.innerHTML = ICON_STAR;  // своя константа с SVG Lucide
+        line.appendChild(document.createTextNode(fmtAvg(rating.avg) + " · " + ratingsWord(rating.count)));
+        body.appendChild(line);
+      }
       const busy = t.id && teachersBusy[t.id];
       if (busy) {
         // метка «сейчас пара · 216 ауд.к.» прямо в списке: поиск по фамилии сразу показывает, где искать
@@ -2199,6 +2254,7 @@ function openTeacher(t, dept, fromSchedule = false) {
   teacherProfile.appendChild(el("div", "tp-name", t.name));
   if (t.position) teacherProfile.appendChild(el("div", "tp-position", t.position));
   teacherProfile.appendChild(teacherNowBlock(t));
+  if (t.id) teacherProfile.appendChild(teacherReviewsBlock(t));
 
   const lines = [t.name];
   const field = (label, value) => {
@@ -2267,6 +2323,196 @@ function openTeacher(t, dept, fromSchedule = false) {
   teacherProfile.appendChild(row);
   teacherProfile.appendChild(el("div", "tp-hint", "Нажми на любое поле, чтобы скопировать его."));
   showOther("paneTeacher");
+}
+
+// --- Отзывы и оценки преподавателя: /api/teachers/reviews. Публично анонимно, до показа проверяет владелец ---
+// Lucide star
+const ICON_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg>';
+const REVIEW_MAX = 500;
+const STAR_WORDS = ["", "Очень плохо", "Плохо", "Нормально", "Хорошо", "Отлично"];
+let teacherReviewsToken = 0;  // ответ для прошлой открытой карточки не должен попасть в новую
+
+function fmtAvg(avg) { return Number(avg).toFixed(1).replace(".", ","); }
+function ratingsWord(n) {
+  const m10 = n % 10, m100 = n % 100;
+  const w = m10 === 1 && m100 !== 11 ? "оценка" : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "оценки" : "оценок";
+  return n + " " + w;
+}
+function starsEl(value, small) {
+  // пять пустых звёзд и поверх закрашенные, обрезанные по средней: 4,5 - четыре с половиной, а не пять
+  const box = document.createElement("span");
+  box.className = "stars" + (small ? " small" : "");
+  const fill = document.createElement("span");
+  fill.className = "stars-fill";
+  for (let i = 1; i <= 5; i++) {
+    box.insertAdjacentHTML("beforeend", ICON_STAR);
+    box.lastChild.classList.add("off");
+    fill.insertAdjacentHTML("beforeend", ICON_STAR);
+  }
+  const v = Math.max(0, Math.min(5, Number(value) || 0));
+  // ширина с учётом промежутков 2 px между звёздами
+  const size = small ? 14 : 18;
+  fill.style.width = (v * size + Math.floor(v) * 2) + "px";
+  box.appendChild(fill);
+  return box;
+}
+function shortDate(iso) {
+  const [y, m, d] = (iso || "").split("-");
+  return d ? `${d}.${m}.${y}` : "";
+}
+function teacherReviewsBlock(t) {
+  const box = document.createElement("div");
+  box.className = "tp-rev";
+  const head = document.createElement("div");
+  head.className = "tp-rev-head";
+  head.innerHTML = ICON_STAR;
+  head.appendChild(document.createTextNode("Загружаю оценки…"));
+  box.appendChild(head);
+  const token = ++teacherReviewsToken;
+  const q = "id=" + encodeURIComponent(t.id) + (telegramId ? "&telegram_id=" + telegramId : "");
+  fetch("/api/teachers/reviews?" + q, { headers: authHeaders }).then((res) => {
+    if (!res.ok) throw new Error(String(res.status));
+    return res.json();
+  }).then((data) => {
+    if (token === teacherReviewsToken) fillTeacherReviews(box, t, data, false);
+  }).catch(() => {
+    if (token === teacherReviewsToken) head.lastChild.textContent = "Не удалось загрузить оценки. Попробуй позже.";
+  });
+  return box;
+}
+async function reviewsApi(path, body) {
+  const res = await fetch("/api/teachers/reviews" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Init-Data": tg.initData || "" },
+    body: JSON.stringify({ telegram_id: telegramId || 0, ...body }),
+  });
+  if (!res.ok) {
+    let text = "Не получилось отправить. Попробуй позже.";
+    try {
+      const detail = (await res.json()).detail;
+      if (detail && detail.text) text = detail.text;
+    } catch (err) { /* ответ не JSON */ }
+    if (res.status === 403) text = "Оценивать можно, только если открыть приложение из Telegram.";
+    throw new Error(text);
+  }
+  return res.json();
+}
+function fillTeacherReviews(box, t, data, formOpen) {
+  box.textContent = "";
+  const add = (parent, tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  };
+  const head = add(box, "div", "tp-rev-head");
+  head.innerHTML = ICON_STAR;
+  head.appendChild(document.createTextNode("Оценка студентов"));
+  if (data.count) {
+    const sum = add(box, "div", "tp-rev-sum");
+    add(sum, "div", "tp-rev-avg", fmtAvg(data.avg));
+    const right = add(sum, "div", "");
+    right.appendChild(starsEl(data.avg));
+    add(right, "div", "tp-rev-count", ratingsWord(data.count));
+  } else {
+    add(box, "div", "tp-rev-none", "Оценок пока нет. Будь первым!");
+  }
+  const mine = data.mine;
+  if (mine) {
+    const texts = {
+      pending: mine.public_stars ? "Изменения в твоём отзыве на проверке. Пока все видят прежний вариант."
+        : "Твой отзыв на проверке. Его увидят все после одобрения.",
+      approved: "Твой отзыв опубликован.",
+      rejected: mine.public_stars ? "Изменения в отзыве не прошли проверку. Виден прежний вариант."
+        : "Твой отзыв не прошёл проверку. Его можно переписать.",
+    };
+    add(box, "div", "tp-rev-mine " + mine.status, texts[mine.status] || "");
+  }
+  // отзывы с текстом; оценки без текста идут только в среднюю
+  for (const r of data.reviews || []) {
+    const item = add(box, "div", "tp-rev-item");
+    const h = add(item, "div", "tp-rev-item-head");
+    h.appendChild(starsEl(r.stars, true));
+    add(h, "span", "", (r.own ? "твой · " : "") + shortDate(r.at));
+    add(item, "div", "tp-rev-item-text", r.text);
+  }
+  if (!formOpen) {
+    const btn = add(box, "button", "tp-rev-btn" + (mine ? " ghost" : ""), mine ? "Изменить мой отзыв" : "Оценить преподавателя");
+    btn.addEventListener("click", () => {
+      fillTeacherReviews(box, t, data, true);
+      box.querySelector("textarea").scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    return;
+  }
+
+  const form = add(box, "div", "tp-rev-form");
+  let stars = mine ? mine.stars : 0;
+  const pick = add(form, "div", "tp-rev-pick");
+  const label = add(form, "div", "tp-rev-pick-label", "");
+  const paint = () => {
+    [...pick.children].forEach((b, i) => {
+      const svg = b.firstChild;
+      svg.classList.toggle("on", i < stars);
+      svg.classList.toggle("off", i >= stars);
+    });
+    label.textContent = stars ? STAR_WORDS[stars] : "Нажми на звезду";
+  };
+  for (let i = 1; i <= 5; i++) {
+    const b = add(pick, "button", "");
+    b.type = "button";
+    b.setAttribute("aria-label", i + " из 5");
+    b.innerHTML = ICON_STAR;
+    b.addEventListener("click", () => {
+      stars = i;
+      paint();
+      if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+    });
+  }
+  paint();
+  const ta = add(form, "textarea", "");
+  ta.maxLength = REVIEW_MAX;
+  ta.placeholder = "Как объясняет, как принимает зачёт, что важно знать (можно без текста)";
+  ta.value = mine ? mine.text : "";
+  const len = add(form, "div", "tp-rev-len", "");
+  const count = () => { len.textContent = ta.value.length + " / " + REVIEW_MAX; };
+  ta.addEventListener("input", count);
+  count();
+  add(form, "div", "tp-rev-note", "Отзыв анонимный: другие увидят только звёзды и текст. Перед публикацией его проверяют. Пиши по делу и без оскорблений.");
+  const error = add(form, "div", "tp-rev-error", "");
+  const send = add(form, "button", "tp-rev-btn", mine ? "Отправить изменения" : "Отправить");
+  const cancel = add(form, "button", "tp-rev-btn ghost", "Отмена");
+  cancel.addEventListener("click", () => fillTeacherReviews(box, t, data, false));
+  send.addEventListener("click", async () => {
+    if (!stars) { error.textContent = "Поставь оценку от 1 до 5 звёзд."; return; }
+    send.disabled = true;
+    error.textContent = "";
+    try {
+      const fresh = await reviewsApi("", { teacher_id: t.id, stars, text: ta.value });
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
+      fillTeacherReviews(box, t, fresh, false);
+    } catch (err) {
+      error.textContent = err.message;
+      send.disabled = false;
+    }
+  });
+  if (mine) {
+    const del = add(form, "button", "tp-rev-btn danger", "Удалить мой отзыв");
+    del.addEventListener("click", async () => {
+      if (!confirm("Удалить твой отзыв и оценку?")) return;
+      del.disabled = true;
+      try {
+        const fresh = await reviewsApi("/delete", { teacher_id: t.id });
+        const r = teacherRatings[t.id];
+        if (r && !fresh.count) delete teacherRatings[t.id];
+        else if (fresh.count) teacherRatings[t.id] = { avg: fresh.avg, count: fresh.count };
+        fillTeacherReviews(box, t, fresh, false);
+      } catch (err) {
+        error.textContent = err.message;
+        del.disabled = false;
+      }
+    });
+  }
 }
 
 // --- Где сейчас пара у преподавателя: /api/teachers/day (сегодня, а если пар больше нет - ближайший день) ---
@@ -2372,7 +2618,9 @@ async function loadTeachers() {
   try {
     const res = await fetch("/api/teachers");
     if (!res.ok) throw new Error(String(res.status));
-    teacherDepartments = (await res.json()).departments || [];
+    const data = await res.json();
+    teacherDepartments = data.departments || [];
+    teacherRatings = data.ratings || {};
     const total = new Set(teacherDepartments.flatMap((d) => (d.teachers || []).map((t) => t.id || t.name))).size;
     teacherSearch.placeholder = `Поиск по ФИО или кафедре (${total} чел.)`;
     teachersLoaded = true;
