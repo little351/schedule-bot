@@ -78,3 +78,9 @@ def test_teachers_above_notes_in_other():
     # решение Артёма: «Преподаватели» в «Другом» выше «Заметок»
     menu = PAGE.split('<div id="otherMenu">')[1]
     assert menu.index('data-screen="paneTeachers"') < menu.index('data-screen="paneNotes"')
+
+
+def test_teachers_sort_by_rating():
+    # Артём: сортировка по оценкам в «Преподавателях»; выбор только на телефоне, база не трогается
+    assert 'id="teachersSort"' in PAGE and 'data-sort="rating"' in PAGE and 'data-sort="dept"' in PAGE
+    assert 'lsSet("teachersSort"' in PAGE

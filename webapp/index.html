@@ -526,6 +526,7 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   }
   @media (max-width: 360px) { .theme-seg button { font-size: 13px; padding: 9px 4px; } }
   .theme-seg button.active { background: var(--accent); color: #ffffff; }
+  .teachers-sort { background: var(--card); margin: 0 0 14px; }
   .menu-arrow { color: var(--hint); font-size: 22px; }
   .screen-head {
     display: flex;
@@ -1166,6 +1167,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   <div id="paneTeachers" class="other-screen" style="display:none;">
     <div class="screen-head"><button class="back-btn" aria-label="Назад">‹</button><h1>Преподаватели</h1></div>
     <input type="search" class="teacher-search" id="teacherSearch" placeholder="Поиск по ФИО или кафедре" autocomplete="off">
+    <div class="theme-seg teachers-sort" id="teachersSort" role="radiogroup" aria-label="Порядок">
+      <button type="button" data-sort="dept">По кафедрам</button><button type="button" data-sort="rating">По оценке</button>
+    </div>
     <div id="teachersList"></div>
   </div>
 
@@ -2099,6 +2103,7 @@ const teacherSearch = document.getElementById("teacherSearch");
 let teachersLoaded = false;
 let teacherDepartments = [];
 let teacherRatings = {};  // id -> {avg, count}: средняя по принятым отзывам
+let teachersSort = lsGet("teachersSort") === "rating" ? "rating" : "dept";  // «По кафедрам» / «По оценке», выбор помнит телефон
 
 // «ё» и «е» в поиске одинаковы: «семенов» находит «Семёнова»
 const searchText = (s) => (s || "").toLowerCase().replace(/ё/g, "е");
@@ -2118,11 +2123,80 @@ function nameMatches(name, q) {
   return q.split(/[\s.,\-]+/).filter(Boolean).every((p) =>
     take(p) || (p.length <= 3 && [...p].every(take)));
 }
+// карточка преподавателя в списке; withDept - подписать кафедру (в сортировке по оценке кафедр-заголовков нет)
+function teacherListCard(t, dept, withDept) {
+  const card = document.createElement("div");
+  card.className = "teacher-card";
+  card.dataset.teacherId = t.id || "";  // устойчивый id: к нему потом можно привязать отзывы
+  const body = document.createElement("div");
+  body.className = "teacher-card-body";
+  const add = (cls, text) => {
+    const el = document.createElement("div");
+    el.className = cls;
+    el.textContent = text;
+    body.appendChild(el);
+  };
+  add("teacher-name", t.name);
+  if (t.position) add("teacher-position", t.position);
+  if (withDept) add("teacher-about", dept.name);
+  if (t.about) add("teacher-about", t.about);
+  const rating = t.id && teacherRatings[t.id];
+  if (rating) {
+    // «★ 4,6 · 12 оценок» по принятым отзывам
+    const line = document.createElement("div");
+    line.className = "teacher-rating";
+    line.innerHTML = ICON_STAR;  // своя константа с SVG Lucide
+    line.appendChild(document.createTextNode(fmtAvg(rating.avg) + " · " + ratingsWord(rating.count)));
+    body.appendChild(line);
+  }
+  const busy = t.id && teachersBusy[t.id];
+  if (busy) {
+    // метка «сейчас пара · 216 ауд.к.» прямо в списке: поиск по фамилии сразу показывает, где искать
+    const where = busy.room ? " · " + busy.room : "";
+    add("teacher-now" + (busy.state === "now" ? " now" : ""),
+      (busy.state === "now" ? "Сейчас пара" : "Пара в " + busy.time) + where);
+  }
+  card.appendChild(body);
+  const arrow = document.createElement("span");
+  arrow.className = "menu-arrow";
+  arrow.textContent = "›";
+  card.appendChild(arrow);
+  card.addEventListener("click", () => openTeacher(t, dept));
+  return card;
+}
+
 function renderTeachers() {
   const q = searchText(teacherSearch.value.trim());
   teachersList.textContent = "";
   let shown = 0;
-  for (const dept of teacherDepartments) {
+  if (teachersSort === "rating") {
+    // все подходящие под поиск одним списком: выше средняя, при равной - больше оценок; без оценок в конце по алфавиту
+    const seen = new Set();
+    const rows = [];
+    for (const dept of teacherDepartments) {
+      const deptMatch = q && searchText(dept.name).includes(q);
+      for (const t of dept.teachers || []) {
+        const key = t.id || t.name;
+        if (seen.has(key) || (q && !deptMatch && !nameMatches(t.name, q))) continue;
+        seen.add(key);
+        rows.push([t, dept, (t.id && teacherRatings[t.id]) || null]);
+      }
+    }
+    rows.sort((x, y) => (y[2] ? y[2].avg : -1) - (x[2] ? x[2].avg : -1)
+      || (y[2] ? y[2].count : 0) - (x[2] ? x[2].count : 0) || x[0].name.localeCompare(y[0].name, "ru"));
+    let unratedTitle = false;
+    for (const [t, dept, rating] of rows) {
+      if (!rating && !unratedTitle) {
+        unratedTitle = true;
+        const title = document.createElement("div");
+        title.className = "dept-title";
+        title.textContent = "Пока без оценок";
+        teachersList.appendChild(title);
+      }
+      shown++;
+      teachersList.appendChild(teacherListCard(t, dept, true));
+    }
+  } else for (const dept of teacherDepartments) {
     // кафедра подходит под запрос - показываем всех её сотрудников, иначе ищем по ФИО
     const deptMatch = q && searchText(dept.name).includes(q);
     const people = (dept.teachers || []).filter((t) => !q || deptMatch || nameMatches(t.name, q));
@@ -2149,43 +2223,7 @@ function renderTeachers() {
     }
     for (const t of people) {
       shown++;
-      const card = document.createElement("div");
-      card.className = "teacher-card";
-      card.dataset.teacherId = t.id || "";  // устойчивый id: к нему потом можно привязать отзывы
-      const body = document.createElement("div");
-      body.className = "teacher-card-body";
-      const add = (cls, text) => {
-        const el = document.createElement("div");
-        el.className = cls;
-        el.textContent = text;
-        body.appendChild(el);
-      };
-      add("teacher-name", t.name);
-      if (t.position) add("teacher-position", t.position);
-      if (t.about) add("teacher-about", t.about);
-      const rating = t.id && teacherRatings[t.id];
-      if (rating) {
-        // «★ 4,6 · 12 оценок» по принятым отзывам
-        const line = document.createElement("div");
-        line.className = "teacher-rating";
-        line.innerHTML = ICON_STAR;  // своя константа с SVG Lucide
-        line.appendChild(document.createTextNode(fmtAvg(rating.avg) + " · " + ratingsWord(rating.count)));
-        body.appendChild(line);
-      }
-      const busy = t.id && teachersBusy[t.id];
-      if (busy) {
-        // метка «сейчас пара · 216 ауд.к.» прямо в списке: поиск по фамилии сразу показывает, где искать
-        const where = busy.room ? " · " + busy.room : "";
-        add("teacher-now" + (busy.state === "now" ? " now" : ""),
-          (busy.state === "now" ? "Сейчас пара" : "Пара в " + busy.time) + where);
-      }
-      card.appendChild(body);
-      const arrow = document.createElement("span");
-      arrow.className = "menu-arrow";
-      arrow.textContent = "›";
-      card.appendChild(arrow);
-      card.addEventListener("click", () => openTeacher(t, dept));
-      teachersList.appendChild(card);
+      teachersList.appendChild(teacherListCard(t, dept, false));
     }
   }
   if (!shown) {
@@ -2585,6 +2623,16 @@ async function loadTeachers() {
   renderTeachers();
 }
 teacherSearch.addEventListener("input", renderTeachers);
+function paintTeachersSort() {
+  document.querySelectorAll("#teachersSort button").forEach((b) => b.classList.toggle("active", b.dataset.sort === teachersSort));
+}
+document.querySelectorAll("#teachersSort button").forEach((b) => b.addEventListener("click", () => {
+  teachersSort = b.dataset.sort;
+  lsSet("teachersSort", teachersSort);
+  paintTeachersSort();
+  if (teachersLoaded) renderTeachers();
+}));
+paintTeachersSort();
 
 // --- Заметки и дедлайны по предметам (хранятся на сервере по id пользователя) ---
 const notesList = document.getElementById("notesList");
