@@ -903,22 +903,6 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .tp-label { font-size: 12px; color: var(--hint); display: flex; justify-content: space-between; gap: 8px; }
   .tp-label .tp-copied { color: var(--green); }
   .tp-value { font-size: 15px; margin-top: 3px; line-height: 1.4; word-break: break-word; white-space: pre-line; }
-  .tp-actions { display: flex; gap: 8px; margin: 6px 0 8px; }
-  .tp-actions a, .tp-actions button {
-    flex: 1;
-    text-align: center;
-    background: var(--accent);
-    color: #ffffff;
-    border: none;
-    border-radius: 12px;
-    padding: 12px;
-    font: inherit;
-    font-size: 15px;
-    text-decoration: none;
-  }
-  .tp-actions a { display: flex; align-items: center; justify-content: center; gap: 8px; }
-  .tp-actions a svg { width: 18px; height: 18px; flex: none; }
-  .tp-actions .secondary { background: var(--card); color: var(--accent); }
   .tp-hint { text-align: center; color: var(--hint); font-size: 12px; margin-top: 10px; }
   /* где сейчас пара у преподавателя: по расписанию в памяти сервера, без базы */
   .tp-now { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
@@ -2114,14 +2098,6 @@ let teachersLoaded = false;
 let teacherDepartments = [];
 let teacherRatings = {};  // id -> {avg, count}: средняя по принятым отзывам
 
-function telHref(phone) {
-  // "+7 (495) 961-31-11, доб. 50-26" -> tel:+74959613111,5026 (запятая: пауза перед добавочным)
-  const [main, ext] = phone.split(/доб\.?/i);
-  const digits = main.replace(/[^\d+]/g, "");
-  const extDigits = ext ? ext.replace(/\D/g, "") : "";
-  return "tel:" + digits + (extDigits ? "," + extDigits : "");
-}
-
 // «ё» и «е» в поиске одинаковы: «семенов» находит «Семёнова»
 const searchText = (s) => (s || "").toLowerCase().replace(/ё/g, "е");
 // ФИО подходит, если каждое слово запроса - начало своего слова ФИО, в любом порядке:
@@ -2237,10 +2213,6 @@ async function copyText(text) {
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
 }
 
-// Lucide phone и mail для кнопок карточки преподавателя (эмодзи на iPhone и Android рисуются по-разному)
-const ICON_PHONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/></svg>';
-const ICON_MAIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>';
-
 function openTeacher(t, dept, fromSchedule = false) {
   teacherFromSchedule = fromSchedule;
   if (!fromSchedule) teachersScroll = window.scrollY;
@@ -2256,10 +2228,8 @@ function openTeacher(t, dept, fromSchedule = false) {
   teacherProfile.appendChild(teacherNowBlock(t));
   if (t.id) teacherProfile.appendChild(teacherReviewsBlock(t));
 
-  const lines = [t.name];
   const field = (label, value) => {
     if (!value) return;
-    lines.push(label + ": " + value.replace(/\n/g, ", "));
     const btn = el("button", "tp-field");
     const head = el("div", "tp-label");
     head.appendChild(el("span", "", label));
@@ -2274,23 +2244,9 @@ function openTeacher(t, dept, fromSchedule = false) {
     });
     teacherProfile.appendChild(btn);
   };
-  const actions = (items) => {
-    const row = el("div", "tp-actions");
-    for (const [icon, text, href] of items) {
-      const a = el("a", "");
-      a.innerHTML = icon;  // своя константа с SVG Lucide, не данные с сайта
-      a.appendChild(document.createTextNode(text));
-      a.href = href;
-      row.appendChild(a);
-    }
-    teacherProfile.appendChild(row);
-  };
 
-  if (t.position) lines.splice(1, 0, t.position);
   field("Телефон", t.phone);
-  if (t.phone) actions([[ICON_PHONE, "Позвонить", telHref(t.phone)]]);
   field("Почта", t.email);
-  if (t.email) actions([[ICON_MAIL, "Написать", "mailto:" + t.email]]);
   field("Кабинет", t.address);
   field("Кафедра", dept.name);
   field("Учёная степень и звание", (t.regalia || []).join("\n"));
@@ -2305,22 +2261,6 @@ function openTeacher(t, dept, fromSchedule = false) {
   field("О преподавателе", extra.join("\n"));
   if (!t.phone && !t.email) teacherProfile.appendChild(el("div", "tp-hint", "На сайте вуза у преподавателя нет контактов."));
 
-  const row = el("div", "tp-actions");
-  const all = el("button", "secondary", "Скопировать всё");
-  all.addEventListener("click", async () => {
-    await copyText(lines.join("\n"));
-    all.textContent = "Скопировано";
-    setTimeout(() => { all.textContent = "Скопировать всё"; }, 1500);
-  });
-  row.appendChild(all);
-  if (dept.source) {
-    const site = el("a", "secondary", "На сайте вуза");
-    site.href = dept.source;
-    site.target = "_blank";
-    site.rel = "noopener";
-    row.appendChild(site);
-  }
-  teacherProfile.appendChild(row);
   teacherProfile.appendChild(el("div", "tp-hint", "Нажми на любое поле, чтобы скопировать его."));
   showOther("paneTeacher");
 }
