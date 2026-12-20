@@ -2,7 +2,8 @@
 
 Как это устроено:
 - у человека один отзыв на преподавателя (строка teacher_id + telegram_id), его можно изменить или убрать;
-- новый или изменённый отзыв уходит владельцу в бота с кнопками ✅ / ❌ и до решения другим не виден;
+- новый или изменённый отзыв с текстом уходит владельцу в бота с кнопками ✅ / ❌ и до решения другим не виден;
+  оценка без текста (только звёзды) публикуется сразу, владельцу не приходит;
 - принятый вариант хранится отдельно (public_stars, public_text): если человек правит уже принятый отзыв,
   остаётся виден прежний, пока владелец не примет новый; отклонённая правка прежний не трогает;
 - публично отзывы анонимные: автор (имя, @username, группа) есть только в сообщении владельцу и в базе.
@@ -210,8 +211,9 @@ def pending(conn):
 
 def submit(conn, telegram_id, teacher_id, teacher_name, stars, text, username=None, first_name=None,
            group_label=None):
-    """Новый или изменённый отзыв -> на модерацию. Возвращает копию строки для сообщения владельцу
-    или None, если ничего не поменялось (повторное нажатие не шлёт второе сообщение)."""
+    """Новый или изменённый отзыв. С текстом - на модерацию: возвращает копию строки для сообщения владельцу.
+    Только звёзды (без текста) публикуются сразу, без сообщения владельцу (решение Артёма). None - сообщать
+    не о чем: оценка без текста или ничего не поменялось (повторное нажатие не шлёт второе сообщение)."""
     try:
         stars = int(stars)
     except (TypeError, ValueError):
@@ -237,9 +239,11 @@ def submit(conn, telegram_id, teacher_id, teacher_name, stars, text, username=No
                     "version": (new.get("version") or 0) + 1, "updated_at": now,
                     "username": username or new.get("username"), "first_name": first_name or new.get("first_name"),
                     "group_label": group_label or new.get("group_label")})
+        if not text:  # оценка без текста: проверять нечего, видна сразу и сразу входит в среднюю
+            new.update(status=APPROVED, moderated_at=now, public_stars=stars, public_text="", public_at=now)
         _save(conn, state, key, new)
         state.last_submit[telegram_id] = time.monotonic()
-        return dict(new)
+        return dict(new) if text else None
 
 
 def withdraw(conn, telegram_id, teacher_id):
