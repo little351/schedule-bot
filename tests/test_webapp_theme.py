@@ -49,13 +49,15 @@ def test_theme_card_first_in_other():
     assert 'theme-card' in menu[1].split('"')[0] or menu[1].startswith(' theme-card')
 
 
-def test_santa_fab_follows_theme():
-    # кнопка Санты на «Расписании»: цвета темы и иконка Lucide, без эмодзи (на светлой теме была тёмно-бордовой)
-    fab = re.search(r'<button class="santa-fab".*?</button>', PAGE, re.S).group(0)
-    assert "<svg" in fab and "🎅" not in fab and "🎁" not in fab
-    css = re.search(r"\.santa-fab \{(.*?)\}", PAGE, re.S).group(1)
+def test_rate_fab_replaces_santa_fab():
+    # решение Артёма: на «Расписании» вместо кнопки Санты кнопка «Оценить преподавателя», в цветах темы, иконка Lucide
+    assert "santa-fab" not in PAGE and "santaFab" not in PAGE
+    fab = re.search(r'<button class="rate-fab".*?</button>', PAGE, re.S).group(0)
+    assert "<svg" in fab and "Оценить преподавателя" in fab
+    css = re.search(r"\.rate-fab \{(.*?)\}", PAGE, re.S).group(1)
     assert "var(--card)" in css and "var(--text)" in css
-    assert "🎅" not in re.search(r'santaFabText"\)\.textContent = [^;]*;', PAGE).group(0)
+    assert 'openNewsTarget("paneTeachers")' in PAGE
+    assert 'id="santaMenu"' in PAGE  # Санта остался в «Другом»
 
 
 def test_santa_target_card_follows_theme():
