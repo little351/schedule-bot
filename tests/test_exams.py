@@ -108,6 +108,15 @@ def test_events_land_on_the_right_groups(conn):
     assert items == sorted(items, key=lambda e: (e["date"], e["time"], e["subject"]))
     # группа, которой нет в обычном расписании, ни на кого не ложится и видна владельцу
     assert ("49.04.02_1k_mp-17-26.xlsx", "repo", 6, 6) in exams.summary()
+    # в отчёте /sync видно, как группа записана в файле, чтобы понять, почему не нашлась
+    assert exams.unmatched_report(["49.04.02_1k_mp-17-26.xlsx"]) == ["  • МП-17-26 (49.04.02_1k_mp-17-26.xlsx): 6"]
+
+
+def test_unmatched_label_shows_group_as_written():
+    assert exams.unmatched_label({"token": "Т1-05-26", "header_groups": ["Т1-04-26"]}) == "Т1-05-26"
+    assert exams.unmatched_label({"token": "1", "header_groups": ["МП-17-26"]}) == "МП-17-26"
+    assert exams.unmatched_label({"token": 17.0, "programs": ["49.03.04"], "course": 1,
+                                  "header_groups": ["10", "11"]}) == "49.03.04, 1 курс, 17 группа"
 
 
 def test_subgroups_get_the_whole_group_schedule():

@@ -299,6 +299,7 @@ class _Store:
         self.files = {}  # ключ файла -> {"name", "records", "source"}
         self.by_group = {}  # GroupRef -> [событие, ...] по дате и времени
         self.unmatched = {}  # ключ файла -> число событий, которые не легли ни на одну группу
+        self.unmatched_labels = {}  # ключ файла -> {как группа написана в файле: число событий}
 
 
 _store = _Store()
@@ -306,7 +307,7 @@ _store = _Store()
 
 def _rebuild(conn):
     groups = get_groups(conn)
-    by_group, unmatched = {}, {}
+    by_group, unmatched, labels = {}, {}, {}
     seen = set()
     matches = {key: [(r, match_groups(r, groups)) for r in f["records"]] for key, f in _store.files.items()}
     # у группы есть файл с сайта или от владельца: файлы репозитория для неё устарели (иначе перенесённый зачёт
@@ -317,6 +318,9 @@ def _rebuild(conn):
         for r, matched in matches[key]:
             if not matched:
                 unmatched[key] = unmatched.get(key, 0) + 1
+                per_file = labels.setdefault(key, {})
+                label = unmatched_label(r)
+                per_file[label] = per_file.get(label, 0) + 1
             for g in matched:
                 if repo and g in fresh:
                     continue
@@ -327,7 +331,34 @@ def _rebuild(conn):
                 by_group.setdefault(g, []).append(public(r))
     for items in by_group.values():
         items.sort(key=lambda e: (e["date"], e["time"], e["subject"]))
-    _store.by_group, _store.unmatched = by_group, unmatched
+    _store.by_group, _store.unmatched, _store.unmatched_labels = by_group, unmatched, labels
+
+
+def unmatched_label(record):
+    """Как группа события записана в файле: «МП-17-26», «49.03.04, 1 курс, 17 группа»."""
+    token = str(record.get("token") or "").strip()
+    if token.endswith(".0"):
+        token = token[:-2]
+    header = record.get("header_groups") or []
+    if token and not token.isdigit():
+        return token
+    if len(header) == 1:
+        return header[0]
+    where = ", ".join(record.get("programs") or []) or "направление?"
+    course = record.get("course")
+    return f"{where}, {course or '?'} курс, " + (f"{token} группа" if token else "группа не указана")
+
+
+def unmatched_report(keys, limit=15):
+    """Для отчёта /sync: какие группы из файлов не нашлись в обычном расписании (больше событий - выше)."""
+    with _store.lock:
+        rows = [(n, _store.files[k]["name"], label) for k in keys if k in _store.files
+                for label, n in _store.unmatched_labels.get(k, {}).items()]
+    rows.sort(key=lambda row: (-row[0], row[1], row[2]))
+    lines = [f"  • {label} ({name}): {n}" for n, name, label in rows[:limit]]
+    if len(rows) > limit:
+        lines.append(f"  … ещё {len(rows) - limit}")
+    return lines
 
 
 # «К, Э - 513мбк»: в колонке аудитории пишут, к какому событию она относится; показываем только аудиторию
@@ -574,6 +605,9 @@ async def run_sync(conn, list_only=False, client_factory=None, exams_dir=None):
     report.info(f"Сессия: страниц {len(listing)}, файлов сессии {len(seen)} (новых или изменённых {len(fresh)}, "
                 f"без изменений {unchanged}), других таблиц {skipped}"
                 + (f"; событий без группы {unmatched}" if unmatched else ""))
+    if unmatched:
+        report.info("Группы из файлов сессии, которых нет в обычном расписании (эти события никому не видны):\n"
+                    + "\n".join(unmatched_report(active)))
     return report
 
 
