@@ -97,12 +97,12 @@ def test_parse_event_variants():
 
 
 def test_events_land_on_the_right_groups(conn):
-    assert len(exams.for_group(G10)) == 10
-    assert len(exams.for_group(G14)) == 11  # у 14 группы две строки одного предмета: показываются обе
+    assert len(exams.for_group(G10)) == 12  # 10 зачётов, консультация и экзамен
+    assert len(exams.for_group(G14)) == 13  # у 14 группы две строки одного предмета: показываются обе
     assert len(exams.for_group(G9)) == 11
     assert len(exams.for_group(T104)) == 10  # код группы в колонке, другое направление
     assert len(exams.for_group(SG)) == 10  # зачёты и экзамены из двух файлов вместе
-    assert len(exams.for_group(T209)) == 10
+    assert len(exams.for_group(T209)) == 16  # зачёты и экзамены из двух файлов
     assert exams.for_group(OTHER) == [] and exams.for_group(GroupRef("49.03.04", 1, "1 группа")) == []
     items = exams.for_group(SG)
     assert items == sorted(items, key=lambda e: (e["date"], e["time"], e["subject"]))
@@ -120,9 +120,9 @@ def test_subgroups_get_the_whole_group_schedule():
 
 def test_session_button_lives_until_the_day_after_the_last_test(conn):
     last = max(e["date"] for e in exams.for_group(G10) if e["test"])
-    assert last == "2026-12-30"
-    assert exams.session_active(G10, datetime(2026, 12, 30, 20, 0))
-    assert not exams.session_active(G10, datetime(2026, 12, 31, 0, 1))
+    assert last == "2027-01-18"
+    assert exams.session_active(G10, datetime(2027, 1, 18, 20, 0))
+    assert not exams.session_active(G10, datetime(2027, 1, 19, 0, 1))
     assert not exams.session_active(OTHER, datetime(2026, 12, 1))
     # консультация не держит кнопку: после экзамена 18.01 сессия у СГ2-1-25 закончена
     assert not exams.session_active(SG, datetime(2027, 1, 19))
@@ -193,7 +193,7 @@ def test_api_day_shows_exam_even_in_week_without_lessons(conn):
     r = client.get("/api/day?date=2026-12-07", headers=headers)  # обычный день: только пара
     assert [i["time_start"] for i in r.json()["lessons"]] == ["10:40"]
     items = client.get("/api/exams", headers=headers).json()["items"]
-    assert len(items) == 10 and {"kind_title", "badge", "test"} <= set(items[0])
+    assert len(items) == 12 and {"kind_title", "badge", "test"} <= set(items[0])
 
 
 def test_api_day_sorts_exam_between_lessons(conn):
@@ -249,8 +249,8 @@ def test_bot_session_button_and_week(conn, monkeypatch):
     assert "Расписание сессии" in sent[-1][0] and sent[-1][0].count("🔵") == 10
 
     # после последнего зачёта кнопка из старой клавиатуры отвечает и убирает себя
-    monkeypatch.setattr(bot, "now_local", lambda: datetime(2027, 1, 12, 9, 0))
-    monkeypatch.setattr(exams, "now_local", lambda: datetime(2027, 1, 12, 9, 0))
+    monkeypatch.setattr(bot, "now_local", lambda: datetime(2027, 1, 19, 9, 0))
+    monkeypatch.setattr(exams, "now_local", lambda: datetime(2027, 1, 19, 9, 0))
     update, context, sent = make(7, bot.KB_SESSION)
     asyncio.run(bot.handle_message(update, context))
     assert sent[-1][0] == "Сессия у твоей группы закончилась."
@@ -410,8 +410,8 @@ def test_site_file_replaces_repository_file_for_its_groups(conn):
         exams._store.files["lms:15209:afv.xls"] = {"name": "afv.xls", "records": moved, "source": "lms", "sha": "x"}
     exams.regroup(conn)
     now = exams.for_group(T209)
-    assert len(now) == len(repo) == 10 and {e["time"] for e in now} == {"16:40"}
-    assert len(exams.for_group(G10)) == 10  # другие группы файла репозитория на месте
+    assert len(repo) == 16 and len(now) == 10 and {e["time"] for e in now} == {"16:40"}
+    assert len(exams.for_group(G10)) == 12  # другие группы файла репозитория на месте
 
 
 def test_sources_list_has_all_session_pages():
@@ -444,3 +444,23 @@ def test_exam_dot_does_not_change_date_strip_height():
     assert "position: absolute" in rule
     assert "display: block" not in rule
     assert re.search(r"\.date-pill\s*\{[^}]*position: relative", page)
+
+
+def test_exam_files_of_three_faculties():
+    """Файлы экзаменов (21.12): тип перед временем «К 9.00», группа «4» при одной группе в шапке, неполная таблица."""
+    afv = exams.parse_path(os.path.join(EXAMS_DIR, "49.03.02_1k_t2-09-26_exam.xls"))
+    assert [(r["date"], r["time"], r["kind"]) for r in afv if r["subject"] == "Социальная защита инвалидов"] == [
+        ("2027-01-13", "09:00", "consult"), ("2027-01-15", "13:00", "exam")]
+    rezh = exams.parse_path(os.path.join(EXAMS_DIR, "51.03.05_1k_sg2-4-26_exam.xls"))
+    assert exams.match_groups(rezh[0], [GroupRef("51.03.05", 1, "СГ2-4-26"), GroupRef("51.03.05", 2, "СГ2-4-25")]) == [
+        GroupRef("51.03.05", 1, "СГ2-4-26")]
+    sport = exams.parse_path(os.path.join(EXAMS_DIR, "49.03.04_1k_gr10-gr16_exam.xlsx"))
+    assert len(sport) == 14  # заполнен один предмет: консультация и экзамен у 7 групп, пустые строки пропущены
+    assert exams.public(sport[0])["room"] == "513мбк"  # «К, Э - 513мбк»
+
+
+def test_room_without_event_codes():
+    assert exams.clean_room("К, Э - 513мбк") == "513мбк"
+    assert exams.clean_room("К/р - 57 мбк") == "57 мбк"
+    assert exams.clean_room("ауд.1, 11УСЗК") == "ауд.1, 11УСЗК"
+    assert exams.clean_room("Корпус 2 - 15") == "Корпус 2 - 15"

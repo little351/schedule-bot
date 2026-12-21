@@ -330,10 +330,18 @@ def _rebuild(conn):
     _store.by_group, _store.unmatched = by_group, unmatched
 
 
+# «К, Э - 513мбк»: в колонке аудитории пишут, к какому событию она относится; показываем только аудиторию
+_ROOM_KINDS_RE = re.compile(r"^\s*(?:(?:[КЭЗ]|Д\.?\s?з|К[/.]\s?[рп])\.?\s*,?\s*)+[-–—:]\s*")
+
+
+def clean_room(room):
+    return _ROOM_KINDS_RE.sub("", room or "").strip()
+
+
 def public(r):
     badge, title = KINDS.get(r["kind"], KINDS["zachet"])
     return {"date": r["date"], "time": r["time"], "kind": r["kind"], "kind_title": title, "badge": badge,
-            "subject": r["subject"], "room": r.get("room", ""), "teacher": r.get("teacher", ""),
+            "subject": r["subject"], "room": clean_room(r.get("room", "")), "teacher": r.get("teacher", ""),
             "test": r["kind"] in TEST_KINDS}
 
 
