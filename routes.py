@@ -538,8 +538,8 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
     @router.get("/news")
     def get_news():
         """Новости владельца из бота (/news) для «Что нового»: из памяти, база не читается. Подпись не нужна,
-        новости одни на всех."""
-        return {"items": news.load(conn)}
+        новости одни на всех. hidden - id новостей из кода, которые владелец убрал."""
+        return {"items": news.load(conn), "hidden": news.hidden(conn)}
 
     @router.get("/teachers")
     def teachers():

@@ -1980,12 +1980,15 @@ const NEWS_FRESH_DAYS = 14;
 const NEWS_SHOWN = 10;
 const NEWS_SEEN = "newsSeen";       // id новостей, которые человек уже видел во «Важном»
 const NEWS_CARD = "newsCard:";      // + id: точку на карточке «Другого» уже погасили
+const NEWS_HIDDEN = "newsHidden";   // id новостей из NEWS, убранных владельцем (/news del): помним, чтобы не мелькали до ответа сервера
 let botNews = [];
 
 function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+let newsHidden = new Set();
+try { newsHidden = new Set(JSON.parse(lsGet(NEWS_HIDDEN) || "[]")); } catch (e) {}
 function newsAll() {
-  return [...botNews, ...NEWS].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  return [...botNews, ...NEWS.filter(n => !newsHidden.has(n.id))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 function newsFresh(n) {
   const at = new Date(n.at.slice(0, 10) + "T00:00:00");
@@ -2068,6 +2071,10 @@ async function loadBotNews() {  // новости из бота; без сети
     if (!res.ok) return;
     const data = await res.json();
     botNews = (data.items || []).filter(n => n && n.id && n.title && typeof n.at === "string");
+    if (Array.isArray(data.hidden)) {
+      newsHidden = new Set(data.hidden);
+      lsSet(NEWS_HIDDEN, JSON.stringify(data.hidden));
+    }
   } catch (e) { return; }
   if (newsNewIds) for (const n of newsUnseen()) newsNewIds.add(n.id);  // подписи «Новое» у прежних не теряем
   showNewsDots();
