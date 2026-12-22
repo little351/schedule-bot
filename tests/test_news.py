@@ -26,16 +26,17 @@ def test_parse_title_and_text():
     assert len(news.parse("а" * 300)[0]) == news.MAX_TITLE
 
 
-def test_add_load_delete(tmp_path):
+def test_add_load_delete(tmp_path, monkeypatch):
+    monkeypatch.setattr(news, "_built_in", [])
     conn = init_db(str(tmp_path / "n.db"))
     news.add(conn, "Первая", "раз", datetime(2026, 12, 18, 20, 30))
     news.add(conn, "Вторая", "два", datetime(2026, 12, 19, 9, 0))
     items = news.load(conn)
     assert [n["title"] for n in items] == ["Вторая", "Первая"]  # свежие первыми
     assert items[0]["at"] == "2026-12-19T09:00" and items[0]["id"] != items[1]["id"]
-    assert news.delete(conn, {2}) == 1
+    assert [n["title"] for n in news.delete(conn, {2})] == ["Первая"]
     assert [n["title"] for n in news.load(conn)] == ["Вторая"]
-    assert news.delete(conn, {5}) == 0
+    assert news.delete(conn, {5}) == []
 
 
 def test_same_second_gets_unique_id(tmp_path):
@@ -84,7 +85,8 @@ def owner(tmp_path, monkeypatch):
     return SimpleNamespace(bot=bot, call=call)
 
 
-def test_news_command_add_list_del(owner):
+def test_news_command_add_list_del(owner, monkeypatch):
+    monkeypatch.setattr(news, "_built_in", [])
     reply = owner.call("/news Новая функция\nКороткое описание.")
     assert "Новая функция" in reply and "/news del 1" in reply
     assert [n["title"] for n in news.load(owner.bot.conn)] == ["Новая функция"]
@@ -93,6 +95,39 @@ def test_news_command_add_list_del(owner):
     assert "Убрано новостей: 1" in owner.call("/news del 1")
     assert news.load(owner.bot.conn) == []
     assert "пока нет" in owner.call("/news")
+
+
+def test_built_in_matches_page():
+    block = PAGE.split("const NEWS = [")[1].split("\n];")[0]
+    assert [n["id"] for n in news.built_in()] == re.findall(r'\bid: "([^"]+)"', block)
+
+
+def test_del_hides_built_in_news(owner, monkeypatch):
+    """Артём: /news del не видел новости, которые идут вместе с приложением."""
+    monkeypatch.setattr(news, "_built_in", [{"id": "b", "at": "2026-12-20", "title": "Свежая из кода"},
+                                            {"id": "a", "at": "2026-12-05", "title": "Старая из кода"}])
+    conn = owner.bot.conn
+    news.add(conn, "Из бота", "", datetime(2026, 12, 10, 9, 0))
+    listed = owner.call("/news")
+    assert "1. 20.12 Свежая из кода\n2. 10.12 Из бота\n3. 05.12 Старая из кода" in listed
+    reply = owner.call("/news del 1 2")
+    assert "Убрано новостей: 2" in reply and "Свежая из кода" in reply and "Из бота" in reply
+    assert news.load(conn) == [] and news.hidden(conn) == ["b"]
+    assert [n["id"] for n in news.feed(conn)] == ["a"]
+    assert "Вернул новостей: 1" in owner.call("/news back")
+    assert [n["id"] for n in news.feed(conn)] == ["b", "a"]
+
+
+def test_api_news_returns_hidden(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routes import build_router
+    monkeypatch.setattr(news, "_built_in", [{"id": "b", "at": "2026-12-20", "title": "Из кода"}])
+    conn = init_db(str(tmp_path / "n.db"))
+    news.delete(conn, {1})
+    app = FastAPI()
+    app.include_router(build_router(conn, None))
+    assert TestClient(app).get("/api/news").json() == {"items": [], "hidden": ["b"]}
 
 
 def test_news_command_owner_only():

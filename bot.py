@@ -1167,15 +1167,26 @@ def format_health(now=None):
 
 # --- новости для ленты «Что нового» в мини-аппе (только владелец): /news ---
 NEWS_HELP = ("Новость для «Что нового» в приложении:\n/news Заголовок\nКороткий текст (с новой строки)\n"
-             "или в одну строку: /news Заголовок | текст\nУбрать: /news del <номер>")
+             "или в одну строку: /news Заголовок | текст\nУбрать: /news del <номер>\nВернуть убранные новости приложения: /news back")
+NEWS_LISTED = 30  # строк в списке /news: сообщение Telegram не длиннее 4096 знаков
 
 
 async def news_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/news - список новостей; /news <заголовок>\n<текст> - добавить; /news del <номер> - убрать.
+    """/news - список новостей; /news <заголовок>\n<текст> - добавить; /news del <номер> - убрать любую
+    (из бота - насовсем, из кода приложения - скрыть, /news back вернёт).
     Мини-апп покажет новость в «Что нового» с красной точкой у кнопки «Важное» (у кого приложение уже открыто,
     после следующего открытия). Пользователям бот сам ничего не пишет."""
     raw = re.sub(r"^/news(@\w+)?\s*", "", update.message.text or "", count=1)
     args = raw.split()
+    if raw.strip().lower() == "back":
+        try:
+            count = await asyncio.to_thread(news.restore, conn)
+        except Exception:
+            logger.exception("новости не вернулись")
+            await update.message.reply_text("База недоступна, новости не вернулись. Попробуй через минуту.")
+            return
+        await update.message.reply_text(f"Вернул новостей: {count}." if count else "Убранных новостей приложения нет.")
+        return
     if args and args[0].lower() == "del":
         numbers = {int(a) for a in args[1:] if a.isdigit()}
         if not numbers:
@@ -1187,23 +1198,27 @@ async def news_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.exception("новость не убралась")
             await update.message.reply_text("База недоступна, новость не убралась. Попробуй через минуту.")
             return
-        await update.message.reply_text(f"Убрано новостей: {removed}." if removed else "Нет новостей с такими номерами.")
+        if not removed:
+            await update.message.reply_text("Нет новостей с такими номерами.")
+            return
+        await update.message.reply_text(f"Убрано новостей: {len(removed)}.\n" + "\n".join(f"• {n['title']}" for n in removed)
+                                        + "\n\nНомера сдвинулись, новый список: /news")
         return
     parsed = news.parse(raw)
     if parsed:
         title, text = parsed
         try:
-            await asyncio.to_thread(news.add, conn, title, text, now_local())
+            entry = await asyncio.to_thread(news.add, conn, title, text, now_local())
         except Exception:
             logger.exception("новость не записалась")
             await update.message.reply_text("База недоступна, новость не записалась. Попробуй через минуту.")
             return
+        number = next((i for i, n in enumerate(news.feed(conn), 1) if n["id"] == entry["id"]), 1)
         await update.message.reply_text(f"Новость в приложении:\n\n{title}\n{text}".rstrip()
-                                        + "\n\nУбрать: /news del 1")
+                                        + f"\n\nУбрать: /news del {number}")
         return
-    items = news.load(conn)
-    lines = [f"{i}. {n['at'][8:10]}.{n['at'][5:7]} {n['title']}" for i, n in enumerate(items, 1)]
-    await update.message.reply_text(("Новости из бота:\n" + "\n".join(lines) if lines else "Новостей из бота пока нет.")
+    lines = [f"{i}. {n['at'][8:10]}.{n['at'][5:7]} {n['title']}" for i, n in enumerate(news.feed(conn)[:NEWS_LISTED], 1)]
+    await update.message.reply_text(("Лента «Что нового»:\n" + "\n".join(lines) if lines else "Новостей пока нет.")
                                     + "\n\n" + NEWS_HELP)
 
 
