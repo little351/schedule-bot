@@ -473,3 +473,28 @@ def test_room_without_event_codes():
     assert exams.clean_room("К/р - 57 мбк") == "57 мбк"
     assert exams.clean_room("ауд.1, 11УСЗК") == "ауд.1, 11УСЗК"
     assert exams.clean_room("Корпус 2 - 15") == "Корпус 2 - 15"
+
+
+def test_group_number_matches_code_of_program():
+    """Отчёт /sync 23.12: «38.03.02, 1 курс, 5 группа» не находилась, а в расписании она «СГ1-5-26»."""
+    groups = [GroupRef("38.03.02", 1, "СГ1-5-26"), GroupRef("38.03.02", 1, "СГ1-6-26"),
+              GroupRef("38.03.02", 2, "СГ1-5-25"), GroupRef("51.03.05", 2, "СГ2-4-25"), GroupRef("51.03.05", 2, "СГ2-5-25"),
+              GroupRef("49.04.01", 2, "МП-01-25"), GroupRef("49.04.01", 2, "МП-09-25"),
+              GroupRef("49.03.02", 1, "Т2-07-26/1"), GroupRef("49.03.02", 1, "Т2-07-26/2"),
+              GroupRef("49.03.04", 1, "5 группа")]
+
+    def rec(programs, course, token, header=()):
+        return {"programs": programs, "course": course, "token": token, "header_groups": list(header)}
+
+    assert exams.match_groups(rec(["38.03.02"], 1, "5"), groups) == [GroupRef("38.03.02", 1, "СГ1-5-26")]
+    assert exams.match_groups(rec(["38.03.02"], 1, "6.0"), groups) == [GroupRef("38.03.02", 1, "СГ1-6-26")]
+    assert exams.match_groups(rec(["51.03.05"], 2, "5"), groups) == [GroupRef("51.03.05", 2, "СГ2-5-25")]
+    # «N группа» тренерского факультета по-прежнему первой
+    assert exams.match_groups(rec(["49.03.04"], 1, "5"), groups) == [GroupRef("49.03.04", 1, "5 группа")]
+    # подгруппа из шапки
+    assert exams.match_groups(rec(["49.03.02"], 1, "2", ["Т2-07-26/1", "Т2-07-26/2"]), groups) == [
+        GroupRef("49.03.02", 1, "Т2-07-26/2")]
+    # магистратура: «1» не номер из кода, гадать нельзя
+    assert exams.match_groups(rec(["49.04.01"], 2, "1"), groups) == []
+    # без направления номер не сопоставляется с кодами
+    assert exams.match_groups(rec([], 1, "5"), groups) == [GroupRef("49.03.04", 1, "5 группа")]
