@@ -259,6 +259,18 @@ def looks_like_exams(path):
 
 # --- к каким группам относится событие ---
 
+_CODE_PARTS_RE = re.compile(r"^[А-ЯЁ]+\d*-(\d+)(?:\.\d+)?-\d{2}(?:/(\d+))?$")
+
+
+def code_number(name, sub=False):
+    """Номер группы в коде: «СГ1-5-26» -> 5, «Т2-07-26/2» -> 2 при sub=True (номер подгруппы), иначе None."""
+    m = _CODE_PARTS_RE.match(_norm(name))
+    if not m:
+        return None
+    part = m.group(2) if sub else m.group(1)
+    return int(part) if part else None
+
+
 def match_groups(record, groups):
     """Группы (GroupRef) из списка groups, к которым относится событие файла."""
     course = record.get("course")
@@ -273,7 +285,19 @@ def match_groups(record, groups):
         return [g for g in candidates if _norm(g.name) == code or _norm(g.name).startswith(code + "/")]
 
     def by_number(number):
-        return [g for g in candidates if g.name == f"{number} группа" and (not programs or g.program in programs)]
+        found = [g for g in candidates if g.name == f"{number} группа" and (not programs or g.program in programs)]
+        if found:
+            return found
+        # в шапке несколько групп, в колонке номер: «Т2-07-26/1, Т2-07-26/2» и «2» - подгруппа /2
+        in_header = [g for code in header for g in by_code(code)]
+        found = [g for g in in_header if code_number(g.name, sub=True) == number]
+        if found:
+            return found
+        # «5 группа» в файле направления = «СГ1-5-26» (у магистратуры номера в кодах сквозные, «1» там не номер)
+        if not programs:
+            return []
+        pool = in_header or [g for g in candidates if g.program in programs]
+        return [g for g in pool if not _norm(g.name).startswith("МП") and code_number(g.name) == number]
 
     header = record.get("header_groups") or []
     number = token.split(".")[0] if re.fullmatch(r"\d+(\.0)?", token) else None
@@ -349,7 +373,7 @@ def unmatched_label(record):
     return f"{where}, {course or '?'} курс, " + (f"{token} группа" if token else "группа не указана")
 
 
-def unmatched_report(keys, limit=15):
+def unmatched_report(keys, limit=60):
     """Для отчёта /sync: какие группы из файлов не нашлись в обычном расписании (больше событий - выше)."""
     with _store.lock:
         rows = [(n, _store.files[k]["name"], label) for k in keys if k in _store.files
