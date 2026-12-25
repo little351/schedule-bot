@@ -33,6 +33,9 @@ UPSERT = (f"INSERT INTO teacher_reviews ({', '.join(COLUMNS)}) VALUES ({', '.joi
           + ", ".join(f"{c} = excluded.{c}" for c in COLUMNS if c not in ("teacher_id", "telegram_id")))
 
 PENDING, APPROVED, REJECTED, WITHDRAWN = "pending", "approved", "rejected", "withdrawn"
+# владелец снял уже опубликованное: отзыв целиком или только текст (звёзды остаются в средней). Сам текст
+# и звёзды в строке остаются (данные не удаляются), убирается только публичный вариант
+REMOVED, TEXT_REMOVED = "removed", "text_removed"
 
 
 class ReviewError(Exception):
@@ -182,7 +185,7 @@ def _mine(review):
             "public_stars": review.get("public_stars")}
 
 
-def teacher_view(conn, teacher_id, telegram_id=0):
+def teacher_view(conn, teacher_id, telegram_id=0, owner=False):
     """Экран преподавателя: средняя по принятым, все принятые оценки (с текстом первыми, свежие первыми, без авторов)
     и свой отзыв человека со статусом."""
     state = _ensure_loaded(conn)
@@ -197,8 +200,14 @@ def teacher_view(conn, teacher_id, telegram_id=0):
     items = [{"stars": r["public_stars"], "text": r.get("public_text") or "", "at": (r.get("public_at") or "")[:10],
               "own": bool(telegram_id) and r["telegram_id"] == telegram_id}
              for r in public]
+    if owner:  # владельцу номера отзывов: по ним мини-апп снимает отзыв или его текст
+        for item, r in zip(items, public):
+            item["seq"] = r["seq"]
     items.sort(key=lambda item: not item["text"])  # сортировка устойчивая: внутри групп свежие первыми
-    return {"avg": avg, "count": count, "reviews": items, "mine": mine}
+    out = {"avg": avg, "count": count, "reviews": items, "mine": mine}
+    if owner:
+        out["owner"] = True
+    return out
 
 
 def pending(conn):
@@ -283,6 +292,50 @@ def moderate(conn, seq, version, approve):
         return "ok", dict(new)
 
 
+def owner_hide(conn, seq, text_only):
+    """Владелец снимает уже опубликованное (по кнопке в боте, команде или в мини-аппе): text_only - только текст,
+    звёзды остаются видны и в средней; иначе отзыв целиком пропадает у всех и из средней. Возвращает (итог, строка):
+    "ok"; "nothing" - публиковать уже нечего (не опубликован или текст уже снят); "missing" - нет такого номера."""
+    state = _ensure_loaded(conn)
+    with state.lock:
+        key = state.by_seq.get(seq)
+        old = state.rows.get(key) if key else None
+        if not old:
+            return "missing", None
+        if not old.get("public_stars") or (text_only and not old.get("public_text")):
+            return "nothing", dict(old)
+        now = _now()
+        if text_only:
+            new = dict(old, public_text="", status=TEXT_REMOVED, moderated_at=now)
+        else:
+            new = dict(old, public_stars=None, public_text=None, public_at=None, status=REMOVED, moderated_at=now)
+        if old["status"] == PENDING:  # снят опубликованный вариант, а свежая правка всё ещё ждёт решения
+            new["status"] = PENDING
+        _save(conn, state, key, new)
+        return "ok", dict(new)
+
+
+def published(conn, query=""):
+    """Опубликованные отзывы с текстом, свежие первыми; query - кусок ФИО преподавателя или текста (для /reviews pub)."""
+    state = _ensure_loaded(conn)
+    q = (query or "").strip().lower().replace("ё", "е")
+    with state.lock:
+        items = [dict(r) for r in state.rows.values() if r.get("public_stars") and r.get("public_text")]
+    if q:
+        items = [r for r in items if q in ((r.get("teacher_name") or "") + " " + r["public_text"]).lower().replace("ё", "е")]
+    return sorted(items, key=lambda r: (r.get("public_at") or "", r["seq"]), reverse=True)
+
+
+def published_text(review):
+    """Опубликованный отзыв для владельца: номер, преподаватель, звёзды, автор и текст."""
+    author = " ".join(p for p in [review.get("first_name") or "",
+                                  f"@{review['username']}" if review.get("username") else "",
+                                  f"(id {review['telegram_id']})"] if p)
+    return "\n".join([f"Отзыв №{review['seq']} · {review.get('teacher_name') or review['teacher_id']}",
+                      f"Оценка: {stars_line(review['public_stars'])}", f"Автор: {author}", "",
+                      review.get("public_text") or "(без текста)"])
+
+
 # --- сообщение владельцу ---
 
 def stars_line(stars):
@@ -295,7 +348,7 @@ def owner_text(review):
     author = " ".join(p for p in [review.get("first_name") or "",
                                   f"@{review['username']}" if review.get("username") else "",
                                   f"(id {review['telegram_id']})"] if p)
-    lines = ["📝 Отзыв о преподавателе" + (" (изменён)" if (review.get("version") or 1) > 1 else ""),
+    lines = [f"📝 Отзыв №{review['seq']} о преподавателе" + (" (изменён)" if (review.get("version") or 1) > 1 else ""),
              f"Преподаватель: {review.get('teacher_name') or review['teacher_id']}",
              f"Оценка: {stars_line(review['stars'])}",
              f"Автор: {author}"]
@@ -314,8 +367,14 @@ def callback_data(review, approve):
     return f"rv:{'y' if approve else 'n'}:{review['seq']}:{review['version']}"
 
 
+def hide_callback_data(review, text_only):
+    """Кнопка «убрать опубликованное»: t - только текст, h - отзыв целиком."""
+    return f"rv:{'t' if text_only else 'h'}:{review['seq']}:{review['version']}"
+
+
 def parse_callback(data):
-    m = re.fullmatch(r"rv:([yn]):(\d+):(\d+)", data or "")
+    """("y"|"n"|"t"|"h", номер, версия) или None."""
+    m = re.fullmatch(r"rv:([ynth]):(\d+):(\d+)", data or "")
     if not m:
         return None
-    return m.group(1) == "y", int(m.group(2)), int(m.group(3))
+    return m.group(1), int(m.group(2)), int(m.group(3))

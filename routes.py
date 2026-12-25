@@ -367,6 +367,12 @@ class ReviewBody(BaseModel):
     text: str = ""
 
 
+class ReviewHide(BaseModel):
+    telegram_id: int = 0
+    seq: int
+    mode: str = "all"  # "text" - убрать только текст, остальное - отзыв целиком
+
+
 class ReviewDelete(BaseModel):
     telegram_id: int = 0
     teacher_id: str
@@ -461,11 +467,16 @@ def schedule_freshness(group):
     return out
 
 
-def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_username=None, moderate=None) -> APIRouter:
+def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_username=None, moderate=None,
+                 owner_id=None) -> APIRouter:
     """send_campus_map(chat_id) - корутина, которая присылает схему вуза в чат с ботом (без бота - None).
     notify(chat_id, text) - корутина, сообщение от бота с кнопкой «Тайного Санты»; bot_username() - имя бота
     для ссылки-приглашения (без бота - None). moderate(review) - корутина, отзыв о преподавателе владельцу
-    с кнопками ✅ / ❌ (без бота - None, отзыв ждёт в базе, владелец увидит его по /reviews)."""
+    с кнопками ✅ / ❌ (без бота - None, отзыв ждёт в базе, владелец увидит его по /reviews).
+    owner_id - telegram id владельца (по умолчанию OWNER_ID из окружения): ему мини-апп даёт снимать отзывы."""
+    if owner_id is None:
+        raw_owner = os.environ.get("OWNER_ID", "").strip()
+        owner_id = int(raw_owner) if raw_owner.isdigit() else 0
     router = APIRouter(prefix="/api")
     campus_map_sent = {}  # telegram_id -> когда последний раз отправляли схему
     notify_tasks = set()
@@ -565,7 +576,7 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
         review_teacher(id)
         user_id = request_user(x_init_data, telegram_id, required=False, max_age=READ_MAX_AGE_SECONDS)
         try:
-            return reviews.teacher_view(conn, id, user_id)
+            return reviews.teacher_view(conn, id, user_id, owner=bool(owner_id) and user_id == owner_id)
         except reviews.ReviewsUnavailable:
             raise HTTPException(status_code=503, detail="reviews_unavailable")
 
@@ -585,7 +596,7 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
             review = reviews.submit(conn, user_id, teacher["id"], teacher["name"], body.stars, body.text,
                                     username=user.get("username"), first_name=user.get("first_name"),
                                     group_label=label)
-            return review, reviews.teacher_view(conn, teacher["id"], user_id)
+            return review, reviews.teacher_view(conn, teacher["id"], user_id, owner=bool(owner_id) and user_id == owner_id)
         try:
             review, result = await asyncio.to_thread(run)
         except reviews.ReviewError as e:
@@ -603,6 +614,23 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
             task.add_done_callback(moderate_tasks.discard)
         return result
 
+    @router.post("/teachers/reviews/hide")
+    async def hide_review(body: ReviewHide, x_init_data: str = Header(default="")):
+        """Владелец снимает опубликованный отзыв целиком или только текст. Право проверяет сервер по подписи Telegram."""
+        user_id = request_user(x_init_data, body.telegram_id)
+        if not owner_id or user_id != owner_id:
+            raise HTTPException(status_code=403, detail="owner_only")
+
+        def run():
+            result, review = reviews.owner_hide(conn, body.seq, body.mode == "text")
+            if result == "missing":
+                raise HTTPException(status_code=404, detail="review_not_found")
+            return reviews.teacher_view(conn, review["teacher_id"], user_id, owner=True)
+        try:
+            return await asyncio.to_thread(run)
+        except reviews.ReviewsUnavailable:
+            raise HTTPException(status_code=503, detail="reviews_unavailable")
+
     @router.post("/teachers/reviews/delete")
     async def delete_review(body: ReviewDelete, x_init_data: str = Header(default="")):
         teacher = review_teacher(body.teacher_id)
@@ -610,7 +638,7 @@ def build_router(conn, bot_token, send_campus_map=None, notify=None, bot_usernam
 
         def run():
             reviews.withdraw(conn, user_id, teacher["id"])
-            return reviews.teacher_view(conn, teacher["id"], user_id)
+            return reviews.teacher_view(conn, teacher["id"], user_id, owner=bool(owner_id) and user_id == owner_id)
         try:
             return await asyncio.to_thread(run)
         except reviews.ReviewsUnavailable:

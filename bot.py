@@ -1021,6 +1021,15 @@ async def send_santa(bot, chat_id, text):
 # --- Отзывы о преподавателях (reviews.py): каждый новый или изменённый отзыв - владельцу с кнопками ✅ / ❌ ---
 REVIEW_RESULTS = {True: "✅ Принят: виден всем в карточке преподавателя.",
                   False: "❌ Отклонён: никому не виден."}
+REVIEW_HIDDEN = {True: "✂️ Текст убран: видны только звёзды, оценка осталась в средней.",
+                 False: "🗑 Отзыв убран: никому не виден и не входит в среднюю."}
+REVIEWS_HELP = ("Отзывы о преподавателях:\n"
+                "/reviews - ждут проверки (заново с кнопками ✅ / ❌)\n"
+                "/reviews pub - опубликованные с текстом, последние 10, у каждого кнопки «Убрать текст» и «Убрать отзыв»\n"
+                "/reviews pub Комова - то же по преподавателю или слову из текста\n"
+                "/reviews text 12 - убрать текст отзыва №12, звёзды останутся\n"
+                "/reviews del 12 - убрать отзыв №12 целиком\n"
+                "Из базы ничего не удаляется: снятое просто перестаёт показываться.")
 
 
 def review_markup(review):
@@ -1036,23 +1045,30 @@ async def send_review(bot, review):
 
 
 async def review_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """✅ / ❌ под отзывом: решение пишется в базу, сообщение меняется на итог, кнопки исчезают."""
+    """✅ / ❌ под отзывом: решение пишется в базу, сообщение меняется на итог, кнопки исчезают.
+    «Убрать текст» / «Убрать отзыв» под опубликованным (из /reviews pub): снимают уже опубликованное."""
     query = update.callback_query
     parsed = reviews.parse_callback(query.data)
     if not _is_owner(update) or not parsed:
         await answer_query(query)
         return
-    approve, seq, version = parsed
+    action, seq, version = parsed
     try:
-        result, review = await asyncio.to_thread(reviews.moderate, conn, seq, version, approve)
+        if action in ("t", "h"):
+            result, review = await asyncio.to_thread(reviews.owner_hide, conn, seq, action == "t")
+        else:
+            result, review = await asyncio.to_thread(reviews.moderate, conn, seq, version, action == "y")
     except reviews.ReviewsUnavailable:
         await query.answer("База сейчас недоступна, решение не сохранилось. Нажми ещё раз через минуту.",
                            show_alert=True)
         return
     await answer_query(query)
     text = query.message.text or ""
-    if result == "ok":
-        footer = REVIEW_RESULTS[approve]
+    if action in ("t", "h"):
+        footer = {"ok": REVIEW_HIDDEN[action == "t"], "nothing": "Это уже не опубликовано, менять нечего.",
+                  "missing": "Отзыв не найден."}[result]
+    elif result == "ok":
+        footer = REVIEW_RESULTS[action == "y"]
     elif result == "done":
         footer = "Уже решено раньше: " + ("принят." if review["status"] == reviews.APPROVED else "отклонён.")
     elif result == "stale":
@@ -1066,15 +1082,49 @@ async def review_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.info("сообщение модерации не изменилось: %s", e)
 
 
+def published_markup(review):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("✂️ Убрать текст", callback_data=reviews.hide_callback_data(review, True)),
+        InlineKeyboardButton("🗑 Убрать отзыв", callback_data=reviews.hide_callback_data(review, False))]])
+
+
 async def reviews_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/reviews - отзывы, которые ждут решения: каждый заново с кнопками (если сообщение потерялось)."""
+    """/reviews - ждут проверки; /reviews pub [слово] - опубликованные с кнопками; /reviews text|del N - снять."""
+    args = context.args or []
+    sub = args[0].lower() if args else ""
     try:
+        if sub in ("text", "del"):
+            if len(args) < 2 or not args[1].lstrip("№#").isdigit():
+                await update.message.reply_text(REVIEWS_HELP)
+                return
+            result, review = await asyncio.to_thread(reviews.owner_hide, conn, int(args[1].lstrip("№#")), sub == "text")
+            if result == "missing":
+                await update.message.reply_text(f"Отзыва №{args[1].lstrip('№#')} нет.")
+            elif result == "nothing":
+                await update.message.reply_text("Это уже не опубликовано, менять нечего.")
+            else:
+                await update.message.reply_text(f"Отзыв №{review['seq']} ({review.get('teacher_name') or ''}). "
+                                                + REVIEW_HIDDEN[sub == "text"])
+            return
+        if sub == "pub":
+            items = await asyncio.to_thread(reviews.published, conn, " ".join(args[1:]))
+            if not items:
+                await update.message.reply_text("Опубликованных отзывов с текстом не нашлось.")
+                return
+            await update.message.reply_text(f"Опубликовано с текстом: {len(items)}."
+                                            + (" Показываю 10 последних." if len(items) > 10 else ""))
+            for review in items[:10]:
+                await update.message.reply_text(reviews.published_text(review), reply_markup=published_markup(review))
+            return
+        if sub:
+            await update.message.reply_text(REVIEWS_HELP)
+            return
         items = await asyncio.to_thread(reviews.pending, conn)
     except reviews.ReviewsUnavailable:
         await update.message.reply_text("База недоступна, отзывы не загружены. Попробуй через минуту.")
         return
     if not items:
-        await update.message.reply_text("Отзывов на проверке нет.")
+        await update.message.reply_text("Отзывов на проверке нет.\n\n" + REVIEWS_HELP)
         return
     await update.message.reply_text(f"На проверке: {len(items)}." + (" Показываю первые 10." if len(items) > 10 else ""))
     for review in items[:10]:

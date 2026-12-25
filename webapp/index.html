@@ -942,7 +942,8 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .tp-rev-mine { font-size: 13px; margin-top: 12px; padding: 8px 10px; border-radius: 10px; background: var(--card-pressed); line-height: 1.35; }
   .tp-rev-mine.pending { color: var(--orange); }
   .tp-rev-mine.approved { color: var(--green); }
-  .tp-rev-mine.rejected { color: var(--red); }
+  .tp-rev-mine.rejected, .tp-rev-mine.removed { color: var(--red); }
+  .tp-rev-mine.text_removed { color: var(--orange); }
   .tp-rev-btn { width: 100%; margin-top: 12px; background: var(--accent); color: #fff; border: none; border-radius: 12px; padding: 12px; font-size: 15px; font-weight: 600; font-family: inherit; }
   .tp-rev-btn:disabled { opacity: 0.5; }
   .tp-rev-btn.ghost { background: var(--card-pressed); color: var(--text); font-weight: 500; }
@@ -963,6 +964,9 @@ document.documentElement.dataset.theme = themeResolved(themeChoice());
   .tp-rev-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--hint); }
   .tp-rev-item.stars-only { padding-bottom: 0; }
   .tp-rev-more { display: block; width: 100%; margin-top: 10px; padding: 10px; background: none; border: none; border-top: 1px solid var(--card-pressed); color: var(--accent); font: inherit; font-size: 15px; }
+  .tp-rev-own { display: flex; gap: 8px; margin-top: 8px; }
+  .tp-rev-own button { flex: 1; background: var(--card-pressed); color: var(--red); border: none; border-radius: 8px; padding: 6px 8px; font-size: 12px; font-weight: 500; font-family: inherit; }
+  .tp-rev-own button:disabled { opacity: 0.5; }
   .tp-rev-item-text { font-size: 14px; line-height: 1.4; margin-top: 6px; white-space: pre-line; word-break: break-word; }
   .teacher-rating { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--hint); margin-top: 4px; }
   .teacher-rating svg { width: 13px; height: 13px; color: var(--star); fill: currentColor; flex: none; }
@@ -2416,6 +2420,8 @@ function fillTeacherReviews(box, t, data, formOpen) {
       approved: mine.text ? "Твой отзыв опубликован." : "Твоя оценка учтена.",
       rejected: mine.public_stars ? "Изменения в отзыве не прошли проверку. Виден прежний вариант."
         : "Твой отзыв не прошёл проверку. Его можно переписать.",
+      removed: "Твой отзыв снят модератором и никому не виден. Его можно переписать.",
+      text_removed: "Текст твоего отзыва снят модератором, оценка осталась. Отзыв можно переписать.",
     };
     add(box, "div", "tp-rev-mine " + mine.status, texts[mine.status] || "");
   }
@@ -2430,11 +2436,38 @@ function fillTeacherReviews(box, t, data, formOpen) {
       h.appendChild(starsEl(r.stars, true));
       add(h, "span", "", (r.own ? "твой · " : "") + (r.text ? "" : "без текста · ") + shortDate(r.at));
       if (r.text) add(item, "div", "tp-rev-item-text", r.text);
+      if (data.owner && r.seq) ownerReviewButtons(item, r);
     }
     if (all.length > REVIEWS_SHOWN) {
       const more = add(list, "button", "tp-rev-more", expanded ? "Свернуть" : "Показать все отзывы (" + all.length + ")");
       more.addEventListener("click", () => drawList(!expanded));
     }
+  };
+  // только владельцу (сервер отдаёт seq и owner лишь ему и сам проверяет право): снять отзыв или только текст.
+  // В базе ничего не удаляется, снятое просто перестаёт показываться
+  const ownerReviewButtons = (item, r) => {
+    const row = add(item, "div", "tp-rev-own");
+    const hide = async (btn, mode) => {
+      const ask = mode === "text" ? "Убрать текст отзыва? Звёзды останутся и будут в средней."
+        : "Убрать отзыв целиком? Он пропадёт у всех и из средней оценки.";
+      if (!confirm(ask)) return;
+      [...row.children].forEach((b) => { b.disabled = true; });
+      try {
+        const fresh = await reviewsApi("/hide", { seq: r.seq, mode });
+        if (fresh.count) teacherRatings[t.id] = { avg: fresh.avg, count: fresh.count };
+        else delete teacherRatings[t.id];
+        fillTeacherReviews(box, t, fresh, false);
+      } catch (err) {
+        [...row.children].forEach((b) => { b.disabled = false; });
+        alert(err.message);
+      }
+    };
+    if (r.text) {
+      const b = add(row, "button", "", "Убрать текст");
+      b.addEventListener("click", () => hide(b, "text"));
+    }
+    const b = add(row, "button", "", "Убрать отзыв");
+    b.addEventListener("click", () => hide(b, "all"));
   };
   drawList(false);
   if (!formOpen) {
