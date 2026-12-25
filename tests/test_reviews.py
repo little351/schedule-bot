@@ -20,6 +20,9 @@ OTHER = next(t for d in load_teachers() for t in d.get("teachers") or []
              if t.get("id") and t["id"] != TEACHER["id"])
 
 
+OWNER = 777
+
+
 class Env:
     def __init__(self, tmp_path):
         self.conn = init_db(str(tmp_path / "reviews.db"))
@@ -28,7 +31,7 @@ class Env:
         async def moderate(review):
             self.sent.append(review)
         app = FastAPI()
-        app.include_router(build_router(self.conn, TOKEN, moderate=moderate))
+        app.include_router(build_router(self.conn, TOKEN, moderate=moderate, owner_id=OWNER))
         self.client = TestClient(app)
 
     def send(self, user, teacher=TEACHER, stars=5, text="Объясняет понятно"):
@@ -209,7 +212,8 @@ def test_callback_data_fits_telegram():
     review = {"seq": 123456, "version": 999}
     data = reviews.callback_data(review, True)
     assert len(data.encode()) <= 64
-    assert reviews.parse_callback(data) == (True, 123456, 999)
+    assert reviews.parse_callback(data) == ("y", 123456, 999)
+    assert reviews.parse_callback(reviews.hide_callback_data(review, True)) == ("t", 123456, 999)
     assert reviews.parse_callback("rv:x:1:1") is None
 
 
@@ -266,3 +270,110 @@ def test_all_ratings_listed_text_first(env):
     items = env.view(9)["reviews"]
     assert [(r["stars"], r["text"]) for r in items] == [(3, "нормально"), (4, ""), (5, "")]
     assert env.view(9)["count"] == len(items)
+
+
+def _published(env, user=1, stars=5, text="Плохой человек, дурак"):
+    before = len(env.sent)
+    env.send(user, stars=stars, text=text)
+    env.wait_sent(before + 1)
+    review = env.sent[-1]
+    env.decide(review, True)
+    return review
+
+
+def hide(env, user, seq, mode):
+    return env.client.post("/api/teachers/reviews/hide", headers={"X-Init-Data": init_data(user)},
+                           json={"seq": seq, "mode": mode})
+
+
+def test_owner_hides_text_keeps_stars_and_row(env):
+    """Артём: оскорбление в опубликованном отзыве можно снять (текст или целиком), из базы ничего не удаляется."""
+    review = _published(env)
+    env.send(2, stars=1, text="")
+    assert env.view(OWNER)["owner"] is True and all("seq" in r for r in env.view(OWNER)["reviews"])
+    assert "owner" not in env.view(3) and all("seq" not in r for r in env.view(3)["reviews"])
+    # не владелец не может, даже зная номер
+    assert hide(env, 3, review["seq"], "text").status_code == 403
+    assert env.view(3)["reviews"][0]["text"]
+    seen = hide(env, OWNER, review["seq"], "text").json()
+    assert seen["count"] == 2 and seen["avg"] == 3 and all(not r["text"] for r in seen["reviews"])
+    assert env.view(1)["mine"]["status"] == "text_removed"
+    row = env.conn.execute("SELECT text, stars, status FROM teacher_reviews WHERE seq = ?", (review["seq"],)).fetchone()
+    assert tuple(row) == ("Плохой человек, дурак", 5, "text_removed")  # строка и исходный текст на месте
+    # повторно снимать текст нечего, а отзыв целиком можно
+    assert reviews.owner_hide(env.conn, review["seq"], True)[0] == "nothing"
+    seen = hide(env, OWNER, review["seq"], "all").json()
+    assert seen["count"] == 1 and seen["avg"] == 1
+    assert env.client.get("/api/teachers").json()["ratings"][TEACHER["id"]] == {"avg": 1, "count": 1}
+    assert env.view(1)["mine"]["status"] == "removed"
+    assert env.conn.execute("SELECT COUNT(*) FROM teacher_reviews").fetchone()[0] == 2
+    assert hide(env, OWNER, 999, "all").status_code == 404
+
+
+def test_hidden_review_survives_restart(env):
+    review = _published(env)
+    reviews.owner_hide(env.conn, review["seq"], False)
+    reviews.forget(env.conn)
+    assert env.view(2)["count"] == 0 and env.view(1)["mine"]["status"] == "removed"
+
+
+def test_no_owner_id_means_no_one_can_hide(tmp_path, monkeypatch):
+    monkeypatch.delenv("OWNER_ID", raising=False)
+    app = FastAPI()
+    app.include_router(build_router(init_db(str(tmp_path / "r.db")), TOKEN))
+    with TestClient(app) as client:
+        r = client.post("/api/teachers/reviews/hide", headers={"X-Init-Data": init_data(0)}, json={"seq": 1})
+        assert r.status_code in (401, 403)
+
+
+def test_owner_bot_command_and_buttons(env, monkeypatch):
+    """/reviews pub показывает опубликованные с кнопками, /reviews text|del N снимает, чужим ничего."""
+    import bot
+    review = _published(env, text="Текст с оскорблением")
+    monkeypatch.setattr(bot, "conn", env.conn)
+    monkeypatch.setattr(bot, "OWNER_ID", str(OWNER))
+
+    class Msg:
+        def __init__(self):
+            self.replies = []
+
+        async def reply_text(self, text, reply_markup=None, **k):
+            self.replies.append((text, reply_markup))
+
+    def command(*args):
+        msg = Msg()
+        update = type("U", (), {"message": msg, "effective_user": type("W", (), {"id": OWNER})()})()
+        asyncio.run(bot.reviews_command(update, type("C", (), {"args": list(args)})()))
+        return msg.replies
+
+    replies = command("pub", "оскорбл")
+    assert "Текст с оскорблением" in replies[1][0] and f"№{review['seq']}" in replies[1][0]
+    buttons = [b.callback_data for b in replies[1][1].inline_keyboard[0]]
+    assert buttons == [f"rv:t:{review['seq']}:{review['version']}", f"rv:h:{review['seq']}:{review['version']}"]
+    assert "не нашлось" in command("pub", "нет такого слова")[0][0]
+
+    class Query:
+        def __init__(self, data):
+            self.data, self.edited = data, None
+            self.message = type("M", (), {"text": "отзыв"})()
+
+        async def answer(self, *a, **k):
+            pass
+
+        async def edit_message_text(self, text, **k):
+            self.edited = text
+
+    def press(user_id, data):
+        q = Query(data)
+        update = type("U", (), {"callback_query": q, "effective_user": type("W", (), {"id": user_id})()})()
+        asyncio.run(bot.review_button(update, None))
+        return q
+
+    assert press(5, buttons[0]).edited is None and env.view(2)["reviews"][0]["text"]
+    assert press(OWNER, buttons[0]).edited.endswith(bot.REVIEW_HIDDEN[True])
+    assert env.view(2)["reviews"][0]["text"] == "" and env.view(2)["count"] == 1
+    assert "не опубликовано" in press(OWNER, buttons[0]).edited
+    assert "убран" in command("del", str(review["seq"]))[0][0]
+    assert env.view(2)["count"] == 0
+    assert "нет" in command("del", "999")[0][0]
+    assert "/reviews pub" in command("text")[0][0]  # без номера - подсказка
