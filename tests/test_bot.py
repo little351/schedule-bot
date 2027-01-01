@@ -309,6 +309,7 @@ def test_week_button_under_group_works(monkeypatch):
     monkeypatch.setattr(bot, "get_current_week_sheet", lambda conn, g: "sheet")
     monkeypatch.setattr(bot, "get_week_schedule_grid", lambda conn, g, w: {})
     monkeypatch.setattr(bot, "format_week_text", lambda title, w, grid: "текст")
+    monkeypatch.setattr(bot, "_keyboard_sent", {5})  # новая клавиатура уже ушла, иначе она приходит первой
     asyncio.run(bot.on_action(SimpleNamespace(callback_query=query), SimpleNamespace(user_data={})))
     assert sent and sent[0][1]["reply_markup"].inline_keyboard[0][0].text == "📱 Открыть в приложении"
 
