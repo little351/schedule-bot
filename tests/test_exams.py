@@ -234,36 +234,31 @@ def test_bot_session_button_and_week(conn, monkeypatch):
     import bot
     from database import set_user_group
     monkeypatch.setattr(bot, "conn", conn)
-    monkeypatch.setattr(bot, "_keyboard_session", {})
+    monkeypatch.setattr(bot, "_keyboard_sent", set())
     set_user_group(conn, 7, G10)
     set_user_group(conn, 8, OTHER)
     monkeypatch.setattr(bot, "now_local", lambda: datetime(2026, 12, 15, 9, 0))
     monkeypatch.setattr(exams, "now_local", lambda: datetime(2026, 12, 15, 9, 0))
 
-    assert bot.KB_SESSION in labels(bot.user_keyboard(7))
-    assert bot.KB_SESSION not in labels(bot.user_keyboard(8))
-
-    # «Эта неделя» в неделю сессии: пар нет, зачёты есть; клавиатура с «Сессией» приходит вместе с ними
-    bot._keyboard_session.clear()
+    # «Эта неделя» в неделю сессии: пар нет, зачёты есть; новая клавиатура приходит с первым ответом
     update, context, sent = make(7, bot.KB_WEEK)
     asyncio.run(bot.handle_message(update, context))
     text, markup = sent[-1]
     assert "Неделя с 14\\.12" in text and "🔵 *ЗАЧЁТ*" in text
-    assert bot.KB_SESSION in labels(markup)
+    assert labels(markup) == [bot.KB_WEEK]
     asyncio.run(bot.handle_message(update, context))  # второй раз клавиатура уже есть: обычная кнопка приложения
     assert not hasattr(sent[-1][1], "keyboard")
 
+    # «Сессия» из старой клавиатуры работает
     update, context, sent = make(7, bot.KB_SESSION)
     asyncio.run(bot.handle_message(update, context))
     assert "Расписание сессии" in sent[-1][0] and sent[-1][0].count("🔵") == 10
 
-    # после последнего зачёта кнопка из старой клавиатуры отвечает и убирает себя
     monkeypatch.setattr(bot, "now_local", lambda: datetime(2027, 1, 19, 9, 0))
     monkeypatch.setattr(exams, "now_local", lambda: datetime(2027, 1, 19, 9, 0))
     update, context, sent = make(7, bot.KB_SESSION)
     asyncio.run(bot.handle_message(update, context))
     assert sent[-1][0] == "Сессия у твоей группы закончилась."
-    assert bot.KB_SESSION not in labels(sent[-1][1])
 
     update, context, sent = make(8, "/exams")
     asyncio.run(bot.session_command(update, context))
@@ -277,13 +272,13 @@ def test_week_gets_app_button_even_when_keyboard_changes(conn, monkeypatch):
     from telegram.error import BadRequest
     from database import set_user_group
     monkeypatch.setattr(bot, "conn", conn)
-    monkeypatch.setattr(bot, "_keyboard_session", {})
+    monkeypatch.setattr(bot, "_keyboard_sent", set())
     set_user_group(conn, 7, G10)
     monkeypatch.setattr(bot, "now_local", lambda: datetime(2026, 12, 15, 9, 0))
     monkeypatch.setattr(exams, "now_local", lambda: datetime(2026, 12, 15, 9, 0))
 
     for fail in (False, True):
-        bot._keyboard_session.clear()
+        bot._keyboard_sent.clear()
         sent, edits = [], []
 
         async def edit_reply_markup(reply_markup=None):
@@ -298,7 +293,7 @@ def test_week_gets_app_button_even_when_keyboard_changes(conn, monkeypatch):
         message = SimpleNamespace(text=bot.KB_WEEK, chat=SimpleNamespace(type="private"), reply_text=reply_text)
         update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=7), effective_chat=message.chat)
         asyncio.run(bot.handle_message(update, SimpleNamespace(args=[], user_data={}, bot_data={})))
-        assert bot.KB_SESSION in labels(sent[-1][1])  # клавиатура ушла с расписанием
+        assert labels(sent[-1][1]) == [bot.KB_WEEK]  # клавиатура ушла с расписанием
         if not fail:
             assert edits[0].inline_keyboard[0][0].text == "📱 Открыть в приложении"
 

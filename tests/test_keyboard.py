@@ -2,6 +2,7 @@
 import asyncio
 import os
 import sys
+from datetime import datetime as datetime_
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ def b(monkeypatch):
     import bot
     monkeypatch.setattr(bot, "OWNER_ID", "42")
     calls = []
-    for name in ("week", "nweek", "weekdate", "group_command", "app_command", "stats_command", "mark_command",
+    for name in ("week", "week_button", "nweek", "weekdate", "group_command", "app_command", "stats_command", "mark_command",
                  "health_command"):
         async def fake(update, context, name=name):
             calls.append((name, list(context.args or [])))
@@ -43,7 +44,8 @@ def labels(markup):
 
 def test_buttons_run_the_same_handlers(b):
     bot, calls = b
-    for text, name in [(bot.KB_WEEK, "week"), (bot.KB_NWEEK, "nweek"), (bot.KB_GROUP, "group_command"),
+    # KB_NWEEK, KB_GROUP, KB_APP из старой клавиатуры: в новой их нет, но нажатия работают
+    for text, name in [(bot.KB_WEEK, "week_button"), (bot.KB_NWEEK, "nweek"), (bot.KB_GROUP, "group_command"),
                        (bot.KB_APP, "app_command")]:
         update, context, _ = make(7, text)
         asyncio.run(bot.handle_message(update, context))
@@ -66,7 +68,7 @@ def test_other_button_after_date_button_cancels_waiting(b):
     asyncio.run(bot.handle_message(update, context))
     update.message.text = bot.KB_WEEK
     asyncio.run(bot.handle_message(update, context))
-    assert calls[-1][0] == "week" and "await_date" not in context.user_data
+    assert calls[-1][0] == "week_button" and "await_date" not in context.user_data
 
 
 def test_owner_buttons_only_for_owner(b):
@@ -209,3 +211,48 @@ def test_slow_database_does_not_freeze_other_users(monkeypatch):
         assert sent and "Готово" in sent[-1][0] and week_sent[-1][0] == bot.NO_GROUP_MSG
         assert len(ticks) == 10 and ticks[-1] - started < 0.45  # остальные обслуживались, пока база «думала»
     asyncio.run(scenario())
+
+
+def test_keyboard_has_only_this_week_and_owner_buttons():
+    """С 01.01.2027 в клавиатуре одна кнопка «Эта неделя», у владельца ещё его ряд."""
+    import bot
+    assert labels(bot.main_keyboard()) == [bot.KB_WEEK]
+    assert labels(bot.main_keyboard(owner=True)) == [bot.KB_WEEK, bot.KB_STATS, bot.KB_MARK, bot.KB_HEALTH]
+
+
+def test_old_keyboard_is_replaced_once_after_restart(monkeypatch):
+    """Старая клавиатура у людей меняется на новую с первым ответом после перезапуска, дальше не шлётся."""
+    import bot
+    monkeypatch.setattr(bot, "_keyboard_sent", set())
+    update, _, _ = make(7, bot.KB_NWEEK)
+    assert labels(bot.keyboard_update_for(update)) == [bot.KB_WEEK]
+    assert bot.keyboard_update_for(update) is None
+    group_update, _, _ = make(8, bot.KB_WEEK, chat_type="group")
+    assert bot.keyboard_update_for(group_update) is None
+
+
+@pytest.mark.parametrize("day, expected", [(datetime_(2027, 1, 3, 12), "next"), (datetime_(2027, 1, 4, 9), "week"),
+                                           (datetime_(2027, 1, 2, 23, 59), "week")])
+def test_this_week_button_on_sunday_shows_next_week(monkeypatch, day, expected):
+    """В воскресенье по Москве «Эта неделя» показывает следующую неделю, в остальные дни - текущую."""
+    import bot
+    group = bot.GroupRef("49.03.01", 1, "Т2-09-26")
+    calls = []
+
+    async def fake_week(update, context):
+        calls.append("week")
+
+    async def fake_send(update, g, sheet, msg, d=None):
+        calls.append(("send", sheet, d))
+
+    monkeypatch.setattr(bot, "now_local", lambda: day)
+    monkeypatch.setattr(bot, "week", fake_week)
+    monkeypatch.setattr(bot, "_send_week", fake_send)
+    monkeypatch.setattr(bot, "get_user_group", lambda conn, uid: group)
+    monkeypatch.setattr(bot, "get_relative_week_sheet", lambda conn, g, offset: f"sheet+{offset}")
+    update, context, _ = make(7, bot.KB_WEEK)
+    asyncio.run(bot.week_button(update, context))
+    if expected == "week":
+        assert calls == ["week"]
+    else:
+        assert calls == [("send", "sheet+1", datetime_(2027, 1, 4, 12))]

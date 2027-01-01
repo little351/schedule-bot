@@ -109,7 +109,7 @@ START_TEXT = (
     "1. Выбери курс, направление и группу кнопками ниже (для магистрантов сначала «Магистратура»). Сменить их можно в любой момент: /group "
     "(или просто напиши номер группы).\n"
     "2. /app — открыть расписание в мини-приложении.\n"
-    "3. Расписание прямо в чате: кнопки внизу или команды /week — эта неделя, "
+    "3. Расписание прямо в чате: кнопка «Эта неделя» внизу (в воскресенье покажет следующую) или команды /week — эта неделя, "
     "/nweek — следующая, /weekdate 05.10 — неделя по дате.\n\n"
     "⚠️ Бот неофициальный: расписание берётся с сайта вуза и может измениться или содержать "
     "неточности, поэтому сверяйся с официальным. Бот работает на бесплатном хостинге: после простоя "
@@ -120,14 +120,15 @@ START_TEXT = (
 DONE_TEXT = "Готово, запомнил: {title}.\nВыбери, что показать:"
 
 
-# --- постоянная клавиатура под полем ввода: те же команды без «/» ---
+# --- постоянная клавиатура под полем ввода ---
 # Нажатие отправляет в чат текст кнопки, handle_message узнаёт его по KEYBOARD_ACTIONS.
-# «Приложение» - обычная текстовая кнопка, а не web_app: мини-апп с кнопки клавиатуры Telegram может открыть
-# без подписанных данных пользователя (initData), и API мини-аппа его бы не пустил.
-KB_WEEK, KB_NWEEK, KB_DATE, KB_GROUP, KB_APP = "📅 Эта неделя", "➡️ Следующая", "🗓 По дате", "👥 Группа", "📱 Приложение"
+# С 01.01.2027 (решение Артёма) в клавиатуре одна кнопка «Эта неделя», у владельца ещё ряд своих кнопок.
+# В воскресенье «Эта неделя» показывает следующую неделю (week_button). Остальные кнопки из клавиатуры убраны,
+# но их нажатия по-прежнему работают: у людей старая клавиатура висит, пока бот не пришлёт новую.
+KB_WEEK = "📅 Эта неделя"
 KB_STATS, KB_MARK, KB_HEALTH = "📊 Статистика", "✅ Отметиться", "🩺 Состояние"
-# «Сессия» видна, пока у группы впереди зачёт или экзамен (exams.session_active); кнопка из старой клавиатуры
-# работает и после: бот ответит, что сессия закончилась, и пришлёт клавиатуру без неё
+# кнопки старой клавиатуры (до 01.01.2027): в новой их нет, нажатия работают как раньше
+KB_NWEEK, KB_DATE, KB_GROUP, KB_APP = "➡️ Следующая", "🗓 По дате", "👥 Группа", "📱 Приложение"
 KB_SESSION = "🎓 Сессия"
 KEYBOARD_ACTIONS = {KB_WEEK: "week", KB_NWEEK: "nweek", KB_DATE: "date", KB_GROUP: "group", KB_APP: "app",
                     KB_SESSION: "session"}
@@ -135,32 +136,21 @@ OWNER_KEYBOARD_ACTIONS = {KB_STATS: "stats", KB_MARK: "mark", KB_HEALTH: "health
 DATE_PROMPT = "Напиши дату, например 05.10 или 05.10.2026. Покажу неделю, в которую она попадает."
 
 
-def main_keyboard(owner=False, session=False):
-    rows = [[KB_WEEK, KB_NWEEK, KB_SESSION] if session else [KB_WEEK, KB_NWEEK], [KB_DATE, KB_GROUP, KB_APP]]
+def main_keyboard(owner=False):
+    rows = [[KB_WEEK]]
     if owner:
         rows.append([KB_STATS, KB_MARK, KB_HEALTH])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="Номер группы или кнопка ниже")
 
 
-# какую клавиатуру (с «Сессией» или без) пользователь получил последней; в памяти, после перезапуска пусто
-_keyboard_session = {}
-
-
-def session_for(telegram_id):
-    """Идёт ли у группы пользователя сессия; группа берётся только из памяти, без запроса к базе."""
-    group = peek_user_group(conn, telegram_id)
-    try:
-        return bool(group) and exams.session_active(group)
-    except Exception:
-        logger.exception("не удалось проверить сессию группы")
-        return False
+# кому с последнего перезапуска уже ушла новая клавиатура; в памяти, после перезапуска пусто
+_keyboard_sent = set()
 
 
 def user_keyboard(telegram_id, owner=False):
-    session = session_for(telegram_id)
-    _keyboard_session[telegram_id] = session
-    return main_keyboard(owner=owner, session=session)
+    _keyboard_sent.add(telegram_id)
+    return main_keyboard(owner=owner)
 
 
 def keyboard_for(update):
@@ -172,16 +162,13 @@ def keyboard_for(update):
 
 
 def keyboard_update_for(update):
-    """Клавиатура, если её пора поменять: у группы началась сессия, а кнопки «Сессия» ещё нет, или закончилась,
-    а кнопка была. Клавиатура в Telegram меняется только вместе с сообщением, поэтому она уходит с расписанием."""
+    """Клавиатура, если этому человеку её ещё не присылали после перезапуска сервера: так старая клавиатура
+    с пятью кнопками меняется на новую. В Telegram она меняется только вместе с сообщением, поэтому уходит
+    с расписанием. Повторная отправка той же клавиатуры человеку незаметна."""
     user = getattr(update, "effective_user", None)
-    if not _is_private(update) or user is None:
+    if not _is_private(update) or user is None or user.id in _keyboard_sent:
         return None
-    telegram_id = user.id
-    wanted, shown = session_for(telegram_id), _keyboard_session.get(telegram_id)
-    if wanted == bool(shown) and (shown is not None or not wanted):
-        return None
-    return user_keyboard(telegram_id, owner=_is_owner(update))
+    return user_keyboard(user.id, owner=_is_owner(update))
 
 
 def keyboard_action(update, text):
@@ -1434,15 +1421,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Группу «{text}» не нашёл. Выбери кнопками: /group", reply_markup=keyboard_for(update))
     else:
         await update.message.reply_text(
-            "Не понял. Нажми кнопку внизу или напиши номер группы. Команды тоже работают: /group, /week, /nweek, "
-            "/weekdate, /app", reply_markup=keyboard_for(update)
+            "Не понял. Напиши номер группы или дату (например, 05.10). Команды: /week, /nweek, /weekdate, /group, "
+            "/app", reply_markup=keyboard_for(update)
         )
 
 
 async def run_keyboard_action(update, context, action):
     context.args = []
     if action == "week":
-        await week(update, context)
+        await week_button(update, context)
     elif action == "nweek":
         await nweek(update, context)
     elif action == "date":
@@ -1524,6 +1511,22 @@ async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     week_sheet = get_current_week_sheet(conn, group)
     await _send_week(update, group, week_sheet, "Расписание не найдено.", now_local())
+
+
+async def week_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Кнопка «Эта неделя»: в воскресенье (по Москве) неделя уже прошла, поэтому показываем следующую.
+    Команда /week и кнопка «Неделя» под группой показывают текущую неделю всегда."""
+    if now_local().weekday() != 6:
+        await week(update, context)
+        return
+    group = await asyncio.to_thread(get_user_group, conn, update.effective_user.id)
+    if not group:
+        await update.message.reply_text(NO_GROUP_MSG)
+        return
+    week_sheet = get_relative_week_sheet(conn, group, offset=1)
+    await _send_week(update, group, week_sheet,
+                     "Сегодня воскресенье, показал бы следующую неделю, но её расписание пока не загружено. "
+                     "Прошедшая неделя: /week", now_local() + timedelta(days=1))
 
 
 async def nweek(update: Update, context: ContextTypes.DEFAULT_TYPE):
